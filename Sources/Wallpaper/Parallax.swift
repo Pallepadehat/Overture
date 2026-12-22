@@ -28,21 +28,21 @@ final class LidSensor {
 
 /// Turns the pointer and the lid into one smooth offset per screen, in -1...1.
 ///
-/// Looks for movement a few times a second and only runs at full rate while something is
-/// actually moving.
+/// Looks for movement a few times a second. Once something moves it follows the display's own
+/// refresh, until everything has come to rest.
 @MainActor
-final class Parallax {
+final class Parallax: NSObject {
     static let shared = Parallax()
 
     private struct Client { weak var view: BackdropView? }
     private var clients: [Client] = []
-    private var current: [ObjectIdentifier: SIMD2<Float>] = [:]
     private var timer: Timer?
-    private var isMoving = false
+    private var link: CADisplayLink?
+    private var lastStep = 0.0
     private lazy var lid = LidSensor()
     private var restingAngle: Double?
+    private var lastLidReading = 0.0
     private var tilt: Float = 0
-    private var tick = 0
     var strength: Float = 0.6
 
     var hasLidSensor: Bool { lid.isAvailable }
@@ -50,26 +50,45 @@ final class Parallax {
     func add(_ view: BackdropView) {
         guard !clients.contains(where: { $0.view === view }) else { return }
         clients.append(Client(view: view))
-        if timer == nil { schedule(moving: false) }
+        if timer == nil, link == nil { rest() }
     }
 
     func remove(_ view: BackdropView) {
+        guard clients.contains(where: { $0.view === view }) else { return }
         clients.removeAll { $0.view == nil || $0.view === view }
-        current[ObjectIdentifier(view)] = nil
-        if clients.isEmpty { timer?.invalidate(); timer = nil; isMoving = false }
+        if link != nil { view.settle() }
+        if clients.isEmpty { stop() }
     }
 
-    private func schedule(moving: Bool) {
+    private func stop() {
         timer?.invalidate()
-        isMoving = moving
-        let interval = moving ? 1.0 / 60 : 1.0 / 8
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.step() } }
-        timer.tolerance = moving ? 0 : 0.05
+        timer = nil
+        link?.invalidate()
+        link = nil
+    }
+
+    private func rest() {
+        stop()
+        let timer = Timer(timeInterval: 1.0 / 8, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        timer.tolerance = 0.05
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
 
+    private func look() {
+        readLid()
+        guard clients.contains(where: { distance($0.view) > 0.004 }), let screen = clients.lazy.compactMap({ $0.view?.displayedOn }).first else { return }
+        stop()
+        lastStep = CACurrentMediaTime()
+        let link = screen.displayLink(target: self, selector: #selector(step))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
     private func readLid() {
+        let now = CACurrentMediaTime()
+        guard now - lastLidReading > 0.08 else { return }
+        lastLidReading = now
         guard let angle = lid.angle else { return }
         // The resting position follows slowly, so any angle becomes "level" after a while.
         let rest = restingAngle ?? angle
@@ -77,27 +96,35 @@ final class Parallax {
         tilt = Float(max(-1, min(1, (angle - rest) / 18)))
     }
 
-    private func step() {
-        tick += 1
-        if !isMoving || tick % 5 == 0 { readLid() }
+    private func target(_ frame: CGRect) -> SIMD2<Float> {
         let mouse = NSEvent.mouseLocation
+        var target = SIMD2<Float>(0, 0)
+        if frame.contains(mouse) {
+            target = SIMD2(Float((mouse.x - frame.midX) / frame.width * 2), Float((mouse.y - frame.midY) / frame.height * 2))
+        }
+        return (target * SIMD2(1, 0.6) + SIMD2(0, tilt * 1.4)) * strength
+    }
+
+    private func distance(_ view: BackdropView?) -> Float {
+        guard let view, let frame = view.displayedOn?.frame, frame.width > 0 else { return 0 }
+        let delta = target(frame) - view.parallax
+        return abs(delta.x) + abs(delta.y)
+    }
+
+    @objc private func step() {
+        readLid()
+        let now = CACurrentMediaTime(), elapsed = min(now - lastStep, 0.05)
+        lastStep = now
+        // The same glide whatever the display's refresh rate.
+        let share = Float(1 - exp(-elapsed / 0.16))
         var moving = false
         for client in clients {
-            guard let view = client.view, let frame = view.window?.frame, frame.width > 0 else { continue }
-            var target = SIMD2<Float>(0, 0)
-            if frame.contains(mouse) {
-                target = SIMD2(Float((mouse.x - frame.midX) / frame.width * 2), Float((mouse.y - frame.midY) / frame.height * 2))
-            }
-            target = (target * SIMD2(1, 0.6) + SIMD2(0, tilt * 1.4)) * strength
-            let key = ObjectIdentifier(view)
-            let now = current[key] ?? .zero
-            let delta = target - now
-            guard abs(delta.x) + abs(delta.y) > 0.002 else { continue }
+            guard let view = client.view, let frame = view.displayedOn?.frame, distance(view) > 0.002 else { continue }
             moving = true
-            let next = now + delta * (isMoving ? 0.085 : 0.3)
-            current[key] = next
-            view.setParallax(next)
+            view.setParallax(view.parallax + (target(frame) - view.parallax) * share)
         }
-        if moving != isMoving { schedule(moving: moving) }
+        guard !moving else { return }
+        clients.forEach { $0.view?.settle() }
+        rest()
     }
 }

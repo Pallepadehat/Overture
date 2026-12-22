@@ -281,3 +281,16 @@ final class WallpaperIndexTests: XCTestCase {
         XCTAssertTrue(try Data(contentsOf: index.file) == newer)
     }
 }
+
+final class DesktopFocusTests: XCTestCase {
+    func testOnlyOrdinaryWindowsCoverADisplay() {
+        func window(_ layer: Int, _ frame: CGRect) -> [String: Any] {
+            [kCGWindowLayer as String: layer, kCGWindowBounds as String: frame.dictionaryRepresentation]
+        }
+        let display = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        XCTAssertFalse(DesktopFocus.isCovered(display, by: []))
+        XCTAssertFalse(DesktopFocus.isCovered(display, by: [window(25, display)]), "menu bar items and players")
+        XCTAssertFalse(DesktopFocus.isCovered(display, by: [window(0, CGRect(x: 1512, y: 0, width: 800, height: 600))]), "on the next display")
+        XCTAssertTrue(DesktopFocus.isCovered(display, by: [window(0, CGRect(x: 100, y: 100, width: 800, height: 600))]))
+    }
+}

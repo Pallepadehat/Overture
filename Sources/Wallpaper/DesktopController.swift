@@ -65,6 +65,7 @@ final class DesktopController {
     /// The real lock screen covers everything, so the desktop stops drawing behind it.
     var isLocked = false { didSet { updateActivity() } }
     private var displaysAsleep = false { didSet { updateActivity() } }
+    private let focus = DesktopFocus()
 
     init(model: AppModel) { self.model = model }
 
@@ -84,6 +85,8 @@ final class DesktopController {
             MainActor.assumeIsolated { self?.displaysAsleep = false }
         }
         PowerState.shared.observe { [weak self] in self?.updateActivity() }
+        focus.onChange = { [weak self] in self?.updateActivity() }
+        focus.start()
         update()
     }
 
@@ -114,10 +117,13 @@ final class DesktopController {
 
     func follow(_ clock: PlaybackClock) { screens.values.forEach { $0.view.follow(clock) } }
 
+    /// The wallpaper only moves while someone is looking at it, never behind an app being used.
     private func updateActivity() {
+        focus.isPaused = isLocked || displaysAsleep
         let allowed = PowerState.shared.allows(model.preferences.values.motion) && !isLocked && !displaysAsleep
-        for screen in screens.values {
-            let visible = screen.window.occlusionState.contains(.visible) && !isLocked && !displaysAsleep
+        for (id, screen) in screens {
+            let isIdle = NSScreen.screens.first { $0.uuid == id }.map { focus.idle.contains($0.displayID) } ?? false
+            let visible = isIdle && screen.window.occlusionState.contains(.visible) && !isLocked && !displaysAsleep
             screen.view.isActive = allowed && visible
             screen.view.isSuspended = !visible
         }

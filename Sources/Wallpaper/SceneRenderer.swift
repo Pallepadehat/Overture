@@ -28,6 +28,21 @@ struct SceneSpec: Equatable, Hashable {
     ]
 }
 
+/// Shared by every display so scenes move together. Stops while none of them move, so a scene
+/// carries on from where it was.
+@MainActor
+enum SceneClock {
+    private static var total = 0.0
+    private static var started = 0.0
+    static var running = 0 {
+        didSet {
+            if oldValue == 0, running > 0 { started = CACurrentMediaTime() }
+            if oldValue > 0, running == 0 { total += CACurrentMediaTime() - started }
+        }
+    }
+    static var elapsed: Double { total + (running > 0 ? CACurrentMediaTime() - started : 0) }
+}
+
 final class SceneRenderer {
     static let shared = SceneRenderer()
     static let format = MTLPixelFormat.bgr10a2Unorm
@@ -45,7 +60,6 @@ final class SceneRenderer {
     private let queue: MTLCommandQueue
     private let live: MTLRenderPipelineState
     private let still: MTLRenderPipelineState
-    private static let launch = CACurrentMediaTime()
 
     private init() {
         // Every Mac this app can be installed on has a Metal GPU and the bundled library.
@@ -64,11 +78,11 @@ final class SceneRenderer {
         still = pipeline(.bgra8Unorm)
     }
 
-    /// Shared by every display so they move together. Runs back and forth over two
+    /// Runs back and forth over two
     /// hours, because a Float would run out of precision on a Mac that is never restarted.
-    static var time: Float {
+    @MainActor static var time: Float {
         let period = 7200.0
-        let t = (CACurrentMediaTime() - launch + 40).truncatingRemainder(dividingBy: period * 2)
+        let t = (SceneClock.elapsed + 40).truncatingRemainder(dividingBy: period * 2)
         return Float(t < period ? t : period * 2 - t)
     }
 
@@ -93,7 +107,7 @@ final class SceneRenderer {
         return buffer
     }
 
-    func draw(_ spec: SceneSpec, in layer: CAMetalLayer, parallax: SIMD2<Float>) {
+    @MainActor func draw(_ spec: SceneSpec, in layer: CAMetalLayer, parallax: SIMD2<Float>) {
         guard let drawable = layer.nextDrawable(),
               let buffer = encode(spec, into: drawable.texture, time: Self.time, parallax: parallax, pipeline: live) else { return }
         buffer.present(drawable)

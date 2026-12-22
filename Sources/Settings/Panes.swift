@@ -15,7 +15,7 @@ struct GeneralPane: View {
             ToggleRow(title: "Show on the desktop", detail: "Turn off to use Overture for the lock screen only.", isOn: $p.values.desktopEnabled)
         }
         Card {
-            PickerRow(title: "Live motion", detail: "Always pauses behind windows, in Low Power Mode and while displays sleep.",
+            PickerRow(title: "Live motion", detail: "Moves on the lock screen, and on the desktop while no app is in front or has a window open. Always pauses in Low Power Mode.",
                       options: MotionPolicy.allCases, label: \.title, selection: $p.values.motion)
             Line()
             ToggleRow(title: "60 frames per second", detail: "Smoother scenes. 30 uses about half the energy.", isOn: $p.values.smoothMotion)

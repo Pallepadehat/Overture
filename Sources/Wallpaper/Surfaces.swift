@@ -29,6 +29,8 @@ class Surface: NSView {
     /// AppKit only lays out views in a window.
     func arrange() { if window == nil { layout() } else { needsLayout = true } }
     func setParallax(_ offset: SIMD2<Float>) {}
+    /// The parallax has come to rest.
+    func settle() {}
 
     static func still(_ layer: CALayer = CALayer()) -> CALayer {
         layer.contentsGravity = .resizeAspectFill
@@ -309,11 +311,15 @@ final class SceneSurface: Surface {
     private var link: CADisplayLink?
     private var offset = SIMD2<Float>.zero
     private var drawnSize = CGSize.zero
+    private var lastDraw = 0.0
+    private var isMoving = false
+    private var isCounted = false
     var smooth = false { didSet { if smooth != oldValue { restart() } } }
     override var isSpatial: Bool { true }
 
-    /// Enough for a 4K panel. Larger displays scale up while moving; at rest they get every pixel.
-    private static let livePixelBudget: CGFloat = 8_300_000
+    /// Moving scenes are drawn a little smaller and scaled up, which can't be seen in motion and
+    /// leaves the GPU room for everything else. At rest they get every pixel.
+    private static func livePixels(_ all: CGFloat) -> CGFloat { min(max(4_200_000, all * 0.45), 8_300_000) }
 
     init(spec: SceneSpec) {
         self.spec = spec
@@ -321,7 +327,7 @@ final class SceneSurface: Surface {
         metal.device = SceneRenderer.shared.device
         metal.pixelFormat = SceneRenderer.format
         metal.colorspace = SceneRenderer.colorSpace
-        metal.maximumDrawableCount = 2
+        metal.maximumDrawableCount = 3
         metal.isOpaque = true
         metal.contentsGravity = .resize
         metal.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
@@ -338,12 +344,18 @@ final class SceneSurface: Surface {
         onReady = nil
     }
 
-    override func end() { link?.invalidate(); link = nil }
+    override func end() { link?.invalidate(); link = nil; count(false) }
+    private func count(_ running: Bool) {
+        guard running != isCounted else { return }
+        isCounted = running
+        SceneClock.running += running ? 1 : -1
+    }
     override func layout() { super.layout(); if drawnSize != .zero, link == nil, bounds.size != drawnSize { draw() } }
 
     private func restart() {
         link?.invalidate()
         link = nil
+        count(isActive)
         guard isActive, let screen else { draw(); return }
         // From the screen rather than the view: a view's link stops above the lock screen.
         let link = screen.displayLink(target: self, selector: #selector(tick))
@@ -353,23 +365,35 @@ final class SceneSurface: Surface {
         self.link = link
     }
 
-    @objc private func tick() { draw() }
+    /// While the parallax moves, it sets the pace.
+    @objc private func tick() { if !isMoving { draw() } }
 
     private func draw() {
         var size = pixels
         guard size.width > 0 else { return }
-        if isActive { 
-            let shrink = min(1, sqrt(Self.livePixelBudget / (size.width * size.height)))
+        if isActive || isMoving {
+            let all = size.width * size.height, shrink = min(1, sqrt(Self.livePixels(all) / all))
             size = CGSize(width: (size.width * shrink).rounded(), height: (size.height * shrink).rounded())
         }
         if metal.drawableSize != size { metal.drawableSize = size }
         drawnSize = bounds.size
+        lastDraw = CACurrentMediaTime()
         SceneRenderer.shared.draw(spec, in: metal, parallax: offset)
     }
 
     override func setParallax(_ offset: SIMD2<Float>) {
         self.offset = offset
-        if link == nil { draw() }
+        // Not on screen yet.
+        guard drawnSize != .zero else { return }
+        isMoving = true
+        // 60 a second is plenty, also on displays that refresh twice as often.
+        if CACurrentMediaTime() - lastDraw > 1.0 / 75 { draw() }
+    }
+
+    override func settle() {
+        guard isMoving else { return }
+        isMoving = false
+        draw()
     }
 }
 
@@ -418,10 +442,15 @@ final class BackdropView: NSView {
         if isSpatial, !isSuspended, surface?.isSpatial == true { Parallax.shared.add(self) } else { Parallax.shared.remove(self) }
     }
 
+    private(set) var parallax = SIMD2<Float>.zero
+    var displayedOn: NSScreen? { window?.screen ?? detachedScreen }
+
     func setParallax(_ offset: SIMD2<Float>) {
+        parallax = offset
         surface?.setParallax(offset)
         onParallax?(offset)
     }
+    func settle() { surface?.settle() }
 
     func follow(_ clock: PlaybackClock) { (surface as? VideoSurface)?.follow(clock) }
 
@@ -443,23 +472,26 @@ final class BackdropView: NSView {
         view.alphaValue = old == nil ? 1 : 0
         addSubview(view)
         if detachedScreen != nil, let shown = view.layer {
-            shown.opacity = old == nil ? 1 : 0
+            shown.opacity = 0
             if shown.superlayer !== layer { layer?.addSublayer(shown) }
             arrangeDetached()
         }
         (view as? SceneSurface)?.smooth = smooth
         view.onReady = { [weak self, weak view] in
             guard let self, let view, view === self.surface else { return }
-            guard let old else { return }
-            self.crossfade(from: old, to: view)
+            // In the wallpaper there is always a still to fade from.
+            guard old != nil || self.detachedScreen != nil else { return }
+            self.crossfade(to: view)
         }
         if let old { retiring.append(old) }
+        view.setParallax(parallax)
+        view.settle()
         view.begin()
         view.isActive = isActive
         updateParallax()
     }
 
-    private func crossfade(from old: Surface, to new: Surface) {
+    private func crossfade(to new: Surface) {
         if detachedScreen != nil, let shown = new.layer {
             let animation = CABasicAnimation(keyPath: "opacity")
             animation.fromValue = 0

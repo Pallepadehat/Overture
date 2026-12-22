@@ -1,23 +1,38 @@
 import Foundation
 
 /// macOS draws its own large clock on the lock screen, in the same place as Overture's. This is
-/// the "Show large clock" switch in System Settings, put back as it was afterwards.
+/// the "Show large clock" menu in System Settings set to Never, put back as it was afterwards.
+///
+/// That menu is two settings: one for while the password field is ready, and the screen saver's,
+/// which the lock screen also goes by once it has been left alone for ten seconds.
 enum SystemClock {
-    private static let key = "UsesLargeDateTime" as CFString, domain = "com.apple.loginwindow" as CFString
-    private static let saved = "originalLargeClock"
+    private struct Setting {
+        var key: String, domain: String, host: CFString
+        var saved: String { "original.\(key)" }
+        var value: Bool? {
+            get { CFPreferencesCopyValue(key as CFString, domain as CFString, kCFPreferencesCurrentUser, host) as? Bool }
+            nonmutating set {
+                CFPreferencesSetValue(key as CFString, newValue.map { $0 ? kCFBooleanTrue : kCFBooleanFalse }, domain as CFString, kCFPreferencesCurrentUser, host)
+                CFPreferencesSynchronize(domain as CFString, kCFPreferencesCurrentUser, host)
+            }
+        }
+    }
+    private static let settings = [
+        Setting(key: "UsesLargeDateTime", domain: "com.apple.loginwindow", host: kCFPreferencesAnyHost),
+        Setting(key: "showClock", domain: "com.apple.screensaver", host: kCFPreferencesCurrentHost),
+    ]
 
     static func setHidden(_ hidden: Bool) {
-        let store = UserDefaults.standard, isHidden = store.string(forKey: saved) != nil
-        guard hidden != isHidden else { return }
-        if hidden {
-            let current = CFPreferencesCopyAppValue(key, domain) as? Bool
-            store.set(current.map { $0 ? "on" : "off" } ?? "unset", forKey: saved)
-            CFPreferencesSetAppValue(key, kCFBooleanFalse, domain)
-        } else {
-            let value: CFBoolean? = switch store.string(forKey: saved) { case "on": kCFBooleanTrue; case "off": kCFBooleanFalse; default: nil }
-            CFPreferencesSetAppValue(key, value, domain)
-            store.removeObject(forKey: saved)
+        let store = UserDefaults.standard
+        for setting in settings {
+            let saved = store.string(forKey: setting.saved)
+            if hidden, saved == nil {
+                store.set(setting.value.map { $0 ? "on" : "off" } ?? "unset", forKey: setting.saved)
+                setting.value = false
+            } else if !hidden, let saved {
+                setting.value = saved == "unset" ? nil : saved == "on"
+                store.removeObject(forKey: setting.saved)
+            }
         }
-        CFPreferencesAppSynchronize(domain)
     }
 }

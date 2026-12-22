@@ -41,6 +41,6 @@ Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--t
 - Apple's public search only offers 30-second video clips. For whole videos, put `Artist - Title.mp4` files in `~/Movies/Overture`.
 - The animated covers are read from Apple Music's web page, which has no official API and may change.
 - The login screen is one solid window, so nothing fits between its wallpaper and the password field. Overture therefore becomes the macOS wallpaper while it runs: a small extension (`WallpaperExtension`) shows a live layer from the app. Your own wallpaper, Aerials included, is put back when Overture quits. After a crash it is put back the next time Overture quits normally.
-- macOS's own large clock is switched off while Overture's clock is on, and put back the same way.
+- macOS's own large clock is switched off while Overture's clock is on, also on the screen saver, and put back the same way.
 - Music has no command to play a song that isn't in the library. Overture opens the song's page in the background and presses its play button, which needs the Accessibility permission. Spotify has no equivalent, so there a search opens in Spotify.
 - What other apps play is read with a private framework, through a small `osascript` helper.
