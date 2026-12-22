@@ -13,6 +13,12 @@ Live, spatial, 6K wallpapers for every display, and a lock screen built around y
 - **Sound.** Waveforms and a glow that follow the real sound, a five-band equalizer for the music player only, and a menu to switch output.
 - **Displays.** One wallpaper everywhere or one each. Displays can come and go at any time.
 
+## Install
+
+    curl -fsSL https://raw.githubusercontent.com/Pallepadehat/Overture/main/install.sh | bash
+
+Needs macOS 26 or later. Overture keeps itself up to date with [Sparkle](https://sparkle-project.org); turn that off under About in its settings.
+
 ## Build
 
     brew install xcodegen
@@ -22,7 +28,7 @@ Live, spatial, 6K wallpapers for every display, and a lock screen built around y
 Needs macOS 26 and Xcode 26 or later. Set your own `DEVELOPMENT_TEAM` in `project.yml`.
 A stable signature matters: macOS ties the Automation and audio permissions to it.
 
-Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--then-art`, `--as-locked` and `--import <file>`. For the players: `--demo`, `--floating art|compact`, `--lyrics`, `--queue`, `--search <text>`, `--island`, `--dock`, `--dock-search`, `--menu` and `--find`. With any of these, settings are not saved.
+Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--then-art`, `--as-locked` and `--import <file>`. For the players: `--demo`, `--floating art|compact`, `--lyrics`, `--queue`, `--search <text>`, `--island`, `--dock`, `--dock-search`, `--menu` and `--find`. `--updater` turns on updates, which debug builds leave off. With any of these, settings are not saved.
 
 ## How it is put together
 
@@ -44,3 +50,14 @@ Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--t
 - macOS's own large clock is switched off while Overture's clock is on, also on the screen saver, and put back the same way.
 - Music has no command to play a song that isn't in the library. Overture opens the song's page in the background and presses its play button, which needs the Accessibility permission. Spotify has no equivalent, so there a search opens in Spotify.
 - What other apps play is read with a private framework, through a small `osascript` helper.
+
+## Making a release
+
+1. Raise `MARKETING_VERSION` in `project.yml` and add a section for it to `CHANGELOG.md`, and merge both to `main`.
+2. On `main`, run `./scripts/release.sh --without-notarizing`, or without the option if you have a Developer ID certificate. `--dry-run` makes everything but publishes nothing.
+
+The script tests, builds, signs the appcast and publishes a GitHub release. Overture reads `appcast.xml` from the latest one.
+
+The appcast is signed with a key called `Overture` in the maintainer's keychain. **Back it up**, because copies already out there only accept updates signed with it. Keep the file in a password manager and never commit it:
+
+    build/release/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys --account Overture -x overture-sparkle-key.txt

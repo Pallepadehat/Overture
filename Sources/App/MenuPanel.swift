@@ -12,6 +12,14 @@ struct MenuPanel: View {
             CompactPlayer(tab: $tab)
             Hairline()
             VStack(spacing: 11) {
+                if let version = model.updater.availableVersion {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle.fill")
+                        Text("Overture \(version) is ready").font(.system(size: 12, weight: .semibold))
+                        Spacer()
+                        Button("Update") { act { model.updater.install() } }.buttonStyle(QuietButton())
+                    }
+                }
                 HStack(spacing: 12) {
                     let wallpaper = model.library.wallpaper(model.wallpaperID(for: NSScreen.main?.uuid ?? ""))
                     WallpaperThumbnail(wallpaper: wallpaper).frame(width: 72, height: 45).clipShape(.rect(cornerRadius: 9, style: .continuous))

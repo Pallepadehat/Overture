@@ -12,12 +12,14 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     ARCHS: arm64
+packages:
+  Sparkle: { url: "https://github.com/sparkle-project/Sparkle", exactVersion: 2.9.0 }
 targets:
   Overture:
     type: application
     platform: macOS
     sources: [Sources, Shared, { path: Resources, excludes: ["*.plist", "*.entitlements"] }]
-    dependencies: [{ target: OvertureWallpaper }]
+    dependencies: [{ target: OvertureWallpaper }, { package: Sparkle }]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.patrickjak.overture
