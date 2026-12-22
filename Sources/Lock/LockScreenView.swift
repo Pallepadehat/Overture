@@ -10,6 +10,18 @@ enum LockLayout {
     static func scale(_ size: CGSize) -> CGFloat {
         min(max(min(size.height / 950, size.width / 1400), 0.62), 2.2)
     }
+
+    /// Height of the digits, which are about three quarters of their font size.
+    static func digits(_ size: CGSize, _ v: SettingsValues) -> CGFloat {
+        168 * scale(size) * v.clockSize * 0.74 * v.clockStretch * v.clockFace.naturalStretch
+    }
+
+    /// Roughly where the date and time sit, as fractions of the screen.
+    static func clockArea(_ size: CGSize, _ v: SettingsValues) -> CGRect {
+        guard size.width > 0, size.height > 0 else { return .zero }
+        let width = 410 * scale(size) * v.clockSize, height = 42 * scale(size) + digits(size, v)
+        return CGRect(x: 0.5 - width / size.width / 2, y: 0.1, width: width / size.width, height: height / size.height)
+    }
 }
 
 struct LockClockLayer: View {
@@ -20,18 +32,22 @@ struct LockClockLayer: View {
         GeometryReader { proxy in
             let s = LockLayout.scale(proxy.size)
             let expanded = model.isArtShowing
+            let shrink: CGFloat = expanded ? 0.7 : 1
             if values.clock {
-                VStack(spacing: 12 * s) {
+                VStack(spacing: 12 * s * shrink) {
                     TimelineView(.everyMinute) { context in
                         Text(context.date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
-                            .font(.system(size: 25 * s, weight: .semibold, design: values.clockFace == .serif ? .serif : values.clockFace == .rounded ? .rounded : .default))
+                            .font(.system(size: 25 * s * (expanded ? 0.8 : 1), weight: .semibold, design: values.clockFace == .serif ? .serif : values.clockFace == .rounded ? .rounded : .default))
                             .foregroundStyle(.white.opacity(0.92))
                             .shadow(color: .black.opacity(0.3), radius: 8 * s)
                     }
-                    GlassClock(face: values.clockFace, size: 168 * s * values.clockSize, stretch: values.clockStretch)
+                    // Above the glass, or the digits would reflect it.
+                    .zIndex(1)
+                    // Drawn at its real size: scaling a view flattens the glass inside it.
+                    GlassClock(face: values.clockFace, size: 168 * shrink * s * values.clockSize, stretch: values.clockStretch,
+                               tint: expanded ? model.nowPlaying.artworkTint.map { Color(nsColor: $0) } : nil)
                 }
-                .scaleEffect(expanded ? 0.62 : 1, anchor: .top)
-                .padding(.top, proxy.size.height * (expanded ? 0.065 : 0.1))
+                .padding(.top, proxy.size.height * (expanded ? 0.055 : 0.1))
                 .frame(maxWidth: .infinity, alignment: .top)
                 .animation(.smooth(duration: 0.6), value: expanded)
             }
@@ -80,8 +96,7 @@ struct LockControlsLayer: View {
     private func statusTop(_ size: CGSize, _ s: CGFloat) -> CGFloat {
         let v = model.preferences.values
         guard v.clock else { return size.height * 0.1 }
-        let digits = 168 * s * v.clockSize * 0.74 * v.clockStretch * v.clockFace.naturalStretch
-        return size.height * 0.1 + 42 * s + digits + 30 * s
+        return size.height * 0.1 + 42 * s + LockLayout.digits(size, v) + 30 * s
     }
 }
 

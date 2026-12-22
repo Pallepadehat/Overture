@@ -146,3 +146,38 @@ final class ClockTests: XCTestCase {
         XCTAssertLessThan(portrait, 0.8)
     }
 }
+
+final class LetterboxTests: XCTestCase {
+    func testFindsBarsAndCoversTheScreenPastThem() throws {
+        let context = CGContext(data: nil, width: 160, height: 90, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(CGColor(gray: 0.6, alpha: 1))
+        context.fill(CGRect(x: 0, y: 9, width: 160, height: 72))
+        let content = try XCTUnwrap(Letterbox.content(of: context.makeImage()!))
+        XCTAssertEqual(content.minY, 0.1, accuracy: 0.001)
+        XCTAssertEqual(content.height, 0.8, accuracy: 0.001)
+
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let frame = Letterbox.Picture(video: CGSize(width: 1920, height: 1080), content: content).frame(covering: screen)
+        let visible = CGRect(x: frame.minX, y: frame.minY + frame.height * 0.1, width: frame.width, height: frame.height * 0.8)
+        XCTAssertTrue(visible.insetBy(dx: -0.01, dy: -0.01).contains(screen))
+    }
+}
+
+final class SubjectTests: XCTestCase {
+    func testMeasuresHowMuchOfTheClockIsHidden() {
+        let context = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.fill(CGRect(x: 0, y: 50, width: 100, height: 50)) // The top-left quarter.
+        let image = context.makeImage()!, screen = CGSize(width: 1600, height: 800)
+        XCTAssertEqual(SubjectView.coverage(of: image, over: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2), in: screen), 1, accuracy: 0.05)
+        XCTAssertEqual(SubjectView.coverage(of: image, over: CGRect(x: 0.4, y: 0.1, width: 0.2, height: 0.2), in: screen), 0.5, accuracy: 0.08)
+        XCTAssertEqual(SubjectView.coverage(of: image, over: CGRect(x: 0.1, y: 0.7, width: 0.2, height: 0.2), in: screen), 0, accuracy: 0.05)
+    }
+}
+
+final class BarTests: XCTestCase {
+    func testUsesTheDeepestEvenBarsAndIgnoresDarkScenes() {
+        func frame(_ top: CGFloat, _ bottom: CGFloat) -> CGRect { CGRect(x: 0, y: top, width: 1, height: 1 - top - bottom) }
+        XCTAssertEqual(Letterbox.bars(in: [frame(0, 0), frame(0.03, 0.03), frame(0.12, 0.121), frame(0.4, 0.02)]).y, 0.12, accuracy: 0.001)
+        XCTAssertEqual(Letterbox.bars(in: [frame(0, 0), frame(0.3, 0.05)]).y, 0)
+    }
+}

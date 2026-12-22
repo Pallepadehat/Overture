@@ -16,6 +16,8 @@ final class NowPlaying {
     private(set) var track: Track?
     private(set) var clock = PlaybackClock.stopped
     private(set) var artwork: NSImage?
+    /// A light shade of the cover's strongest colour.
+    private(set) var artworkTint: NSColor?
     /// The sharpest cover found so far, on disk.
     private(set) var artworkFile: URL?
     private(set) var motion: Motion?
@@ -139,6 +141,8 @@ final class NowPlaying {
     }
 
     private func apply(_ snapshot: PlayerBridge.Snapshot) {
+        // A check that began before the demo must not end it.
+        guard !isDemo else { return }
         let fresh = PlaybackClock(position: snapshot.position, timestamp: snapshot.takenAt, isPlaying: snapshot.isPlaying)
         let isNewSong = snapshot.track?.id != track?.id
         if isNewSong || clock.differsNoticeably(from: fresh) { clock = fresh }
@@ -156,7 +160,7 @@ final class NowPlaying {
         motion = nil
         lyricsOffset = 0
         guard let track else {
-            artwork = nil; artworkFile = nil; lyrics = .none
+            artwork = nil; artworkTint = nil; artworkFile = nil; lyrics = .none
             return
         }
         let values = preferences.values
@@ -205,10 +209,14 @@ final class NowPlaying {
     }
 
     private func show(_ file: URL?) async {
-        guard let file else { artwork = nil; artworkFile = nil; return }
-        let image = await Task.detached { ImageLoader.load(file, covering: CGSize(width: 900, height: 900)) }.value
+        guard let file else { artwork = nil; artworkTint = nil; artworkFile = nil; return }
+        let (image, tint) = await Task.detached {
+            let image = ImageLoader.load(file, covering: CGSize(width: 900, height: 900))
+            return (image, image.flatMap(ArtworkTint.color))
+        }.value
         guard !Task.isCancelled, let image else { return }
         artwork = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        artworkTint = tint
         artworkFile = file
     }
 

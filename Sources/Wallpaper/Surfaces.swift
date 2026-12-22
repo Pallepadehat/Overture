@@ -58,9 +58,9 @@ final class ImageSurface: Surface {
         loadedFor = size
         task?.cancel()
         task = Task { [url, softened] in
-            let image = await Task.detached(priority: .userInitiated) {
-                softened ? Self.soften(url, size: size) : ImageLoader.load(url, covering: size)
-            }.value
+            let image = softened
+                ? await Task.detached(priority: .userInitiated) { Self.soften(url, size: size) }.value
+                : await SharedImages.shared.image(url, covering: size)
             guard !Task.isCancelled else { return }
             layer?.contents = image
             onReady?()
@@ -124,8 +124,8 @@ final class SpatialSurface: Surface {
         needsLayout = true
         task?.cancel()
         task = Task { [backgroundURL, subjectURL, showsSubject] in
-            async let b = Task.detached(priority: .userInitiated) { ImageLoader.load(backgroundURL, covering: size) }.value
-            async let f = Task.detached(priority: .userInitiated) { showsSubject ? ImageLoader.load(subjectURL, covering: size) : nil }.value
+            async let b = SharedImages.shared.image(backgroundURL, covering: size)
+            async let f = showsSubject ? SharedImages.shared.image(subjectURL, covering: size) : nil
             let (backImage, frontImage) = await (b, f)
             guard !Task.isCancelled else { return }
             back.contents = backImage
@@ -155,15 +155,39 @@ final class SpatialSurface: Surface {
 final class SubjectView: NSView {
     private let front = Surface.still()
 
-    init(url: URL, size: CGSize) {
+    /// Reports how much of `clock` the subject would hide, 0...1.
+    init(url: URL, size: CGSize, clock: CGRect, onMeasure: @escaping (Double) -> Void) {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = true
         layer?.addSublayer(front)
         autoresizingMask = [.width, .height]
         Task {
-            front.contents = await Task.detached(priority: .userInitiated) { ImageLoader.load(url, covering: size) }.value
+            let image = await SharedImages.shared.image(url, covering: size)
+            front.contents = image
+            if let image { onMeasure(await Task.detached { Self.coverage(of: image, over: clock, in: size) }.value) }
         }
+    }
+
+    /// The share of `area` (0...1, from the top-left) that is opaque once `image` fills `screen`.
+    nonisolated static func coverage(of image: CGImage, over area: CGRect, in screen: CGSize) -> Double {
+        let w = 160, h = max(1, Int(160 * screen.height / screen.width))
+        var alpha = [UInt8](repeating: 0, count: w * h)
+        alpha.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return }
+            let scale = max(Double(w) / Double(image.width), Double(h) / Double(image.height))
+            let iw = Double(image.width) * scale, ih = Double(image.height) * scale
+            context.draw(image, in: CGRect(x: (Double(w) - iw) / 2, y: (Double(h) - ih) / 2, width: iw, height: ih))
+        }
+        var hidden = 0, total = 0
+        for y in Int(area.minY * Double(h))..<min(h, Int((area.maxY * Double(h)).rounded(.up))) {
+            for x in max(0, Int(area.minX * Double(w)))..<min(w, Int((area.maxX * Double(w)).rounded(.up))) {
+                total += 1
+                if alpha[y * w + x] > 127 { hidden += 1 }
+            }
+        }
+        return total == 0 ? 0 : Double(hidden) / Double(total)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -191,10 +215,15 @@ final class VideoSurface: Surface {
     private var ready: NSKeyValueObservation?
     private var ended: NSObjectProtocol?
     private let video: AVPlayerLayer
+    private let shade = CALayer()
+    private let isSong: Bool
+    private var picture: Letterbox.Picture?
+    private var measuring: Task<Void, Never>?
 
     /// With a clock the video follows the song; without one it loops.
-    init(url: URL, following clock: PlaybackClock? = nil) {
+    init(url: URL, following clock: PlaybackClock? = nil, isSong: Bool = false) {
         self.url = url
+        self.isSong = isSong
         self.clock = clock
         player = AVQueuePlayer()
         player.isMuted = true
@@ -204,7 +233,14 @@ final class VideoSurface: Surface {
         video = AVPlayerLayer(player: player)
         super.init(frame: .zero)
         video.videoGravity = .resizeAspectFill
-        layer = video
+        video.actions = ["bounds": NSNull(), "position": NSNull()]
+        layer?.masksToBounds = true
+        layer?.addSublayer(video)
+        if isSong {
+            shade.backgroundColor = CGColor(gray: 0, alpha: 0.34)
+            shade.actions = ["bounds": NSNull(), "position": NSNull()]
+            layer?.addSublayer(shade)
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -225,14 +261,28 @@ final class VideoSurface: Surface {
         } else {
             looper = AVPlayerLooper(player: player, templateItem: item)
         }
-        ready = video.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
-            guard layer.isReadyForDisplay else { return }
-            Task { @MainActor in self?.onReady?(); self?.onReady = nil }
-        }
         if let clock { follow(clock) }
+        measuring = Task { [weak self, url, isSong] in
+            // Measured before the first frame shows, so the picture never jumps.
+            let picture = isSong && url.isFileURL ? await Letterbox.measure(url) : nil
+            guard let self, !Task.isCancelled else { return }
+            self.picture = picture
+            self.needsLayout = true
+            self.ready = self.video.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+                guard layer.isReadyForDisplay else { return }
+                Task { @MainActor in self?.onReady?(); self?.onReady = nil }
+            }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        shade.frame = bounds
+        video.frame = picture?.frame(covering: bounds) ?? bounds
     }
 
     override func end() {
+        measuring?.cancel()
         player.pause()
         looper?.disableLooping()
         player.removeAllItems()
@@ -364,7 +414,7 @@ final class BackdropView: NSView {
         case .artwork(let url): ImageSurface(url: url, softened: true)
         case .spatial(let back, let subject): SpatialSurface(background: back, subject: subject, showsSubject: !separateSubject)
         case .video(let url): VideoSurface(url: url)
-        case .followingVideo(let url): VideoSurface(url: url, following: clock)
+        case .songVideo(let url, let follows): VideoSurface(url: url, following: follows ? clock : nil, isSong: true)
         }
         let old = surface
         surface = view

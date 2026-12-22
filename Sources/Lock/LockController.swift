@@ -180,7 +180,9 @@ final class LockWindow {
     let backdrop = BackdropView(frame: .zero)
     private let root = NSView()
     private let holder = NSView()
+    private let clock: NSView
     private let controls: NSView
+    private let model: AppModel
     private var subject: SubjectView?
     private var subjectURL: URL?
     private let pixels: CGSize
@@ -202,9 +204,10 @@ final class LockWindow {
         window.alphaValue = 0
         panel = window
         pixels = screen.pixelSize
+        self.model = model
 
         let id = screen.uuid
-        let clock = ClickThroughHost(rootView: LockClockLayer().environment(model).environment(state))
+        clock = ClickThroughHost(rootView: LockClockLayer().environment(model).environment(state))
         controls = ClickThroughHost(rootView: LockControlsLayer(screenID: id, close: onCancel).environment(model).environment(state))
         root.wantsLayer = true
         holder.wantsLayer = true
@@ -243,9 +246,14 @@ final class LockWindow {
         subject?.removeFromSuperview()
         subject = nil
         if let url {
-            let view = SubjectView(url: url, size: pixels)
+            let area = LockLayout.clockArea(root.bounds.size, model.preferences.values)
+            let view = SubjectView(url: url, size: pixels, clock: area) { [weak self] hidden in
+                guard let self, let view = self.subject, self.subjectURL == url else { return }
+                // Stepping in front is only nice while the time can still be read.
+                if hidden < 0.3 { self.root.addSubview(view, positioned: .above, relativeTo: self.clock) }
+            }
             view.frame = root.bounds
-            root.addSubview(view, positioned: .below, relativeTo: controls)
+            root.addSubview(view, positioned: .below, relativeTo: self.clock)
             subject = view
         }
     }

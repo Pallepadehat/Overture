@@ -60,6 +60,8 @@ struct GlassClock: View {
     var face: ClockFace
     var size: CGFloat
     var stretch: CGFloat = 1
+    /// Colours the glass, for pictures too dark to give it any of their own.
+    var tint: Color?
 
     static func text(_ date: Date) -> String {
         date.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute())
@@ -70,12 +72,16 @@ struct GlassClock: View {
             let shape = GlyphShape(Self.text(context.date), face: face, size: size, stretch: stretch)
             Color.clear
                 .frame(width: shape.size.width, height: shape.size.height)
-                .glassEffect(.clear.tint(.white.opacity(0.16)), in: shape)
+                .glassEffect(.clear, in: shape)
                 .overlay {
-                    // A breath of white and a lit edge keep it readable over any picture.
-                    shape.fill(.white.opacity(0.26).gradient)
-                    shape.stroke(LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.1), .white.opacity(0.4)],
-                                                startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: max(0.75, size / 170))
+                    // Light pools toward the top and catches both edges. Kept thin through the
+                    // middle, so the picture still bends through the digits.
+                    shape.fill(LinearGradient(stops: [.init(color: .white.opacity(0.34), location: 0), .init(color: (tint ?? .white).opacity(tint == nil ? 0.1 : 0.42), location: 0.55),
+                                                      .init(color: (tint ?? .white).opacity(tint == nil ? 0.24 : 0.7), location: 1)], startPoint: .top, endPoint: .bottom))
+                        .blendMode(.plusLighter)
+                    shape.stroke(LinearGradient(colors: [.white.opacity(0.95), .white.opacity(0.12), .white.opacity(0.6)],
+                                                startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: max(1, size / 110))
+                        .clipShape(shape)
                 }
                 .shadow(color: .black.opacity(0.22), radius: size * 0.1, y: size * 0.02)
                 .accessibilityElement()

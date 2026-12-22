@@ -69,6 +69,26 @@ enum ImageLoader {
     }
 }
 
+/// Hands every window that shows the same picture the same decoded copy. Holds on to nothing:
+/// once the last window lets go, the memory is returned.
+actor SharedImages {
+    static let shared = SharedImages()
+    private let decoded = NSMapTable<NSString, CGImage>.strongToWeakObjects()
+    private var loading: [NSString: Task<CGImage?, Never>] = [:]
+
+    func image(_ url: URL, covering size: CGSize) async -> CGImage? {
+        let key = "\(url.path)|\(Int(size.width))x\(Int(size.height))" as NSString
+        if let image = decoded.object(forKey: key) { return image }
+        if let task = loading[key] { return await task.value }
+        let task = Task.detached(priority: .userInitiated) { ImageLoader.load(url, covering: size) }
+        loading[key] = task
+        let image = await task.value
+        loading[key] = nil
+        if let image { decoded.setObject(image, forKey: key) }
+        return image
+    }
+}
+
 /// Files fetched from the network, trimmed oldest-first once past the limit.
 enum DiskCache {
     static let limit = 1_000_000_000

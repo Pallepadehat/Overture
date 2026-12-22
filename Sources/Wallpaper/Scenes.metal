@@ -53,8 +53,8 @@ static float3 fins(float2 uv, constant Uniforms &u, float px) {
         float bounce = exp(-pow((d - 0.21 - 0.05 * sin(s2)) * 8.5, 2.0));
         body += u.b.rgb * bounce * 0.34 * (1 - facing);
         // Bevel: a hairline of light, then a hairline of shade.
-        body += u.d.rgb * exp(-pow((d - 0.0035) * 480, 2.0)) * (0.08 + 0.5 * facing);
-        body *= 1 - 0.35 * exp(-pow((d - 0.011) * 210, 2.0));
+        body += u.d.rgb * exp(-pow((d - 0.0018) * 850, 2.0)) * (0.04 + 0.3 * facing);
+        body *= 1 - 0.14 * exp(-pow((d - 0.008) * 260, 2.0));
         col = mix(col, body, smoothstep(-px, px, d));
     }
     return col;

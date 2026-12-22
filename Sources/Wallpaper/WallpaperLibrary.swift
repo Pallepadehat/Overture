@@ -11,8 +11,9 @@ enum Backdrop: Equatable {
     case video(URL)
     /// Album art, enlarged and softened to fill the screen.
     case artwork(URL)
-    /// A music video that follows the song.
-    case followingVideo(URL)
+    /// A song's video or animated cover, dimmed so text over it stays readable. Loops, or
+    /// follows the song when it is the whole video.
+    case songVideo(URL, follows: Bool)
 }
 
 struct Wallpaper: Identifiable, Equatable {

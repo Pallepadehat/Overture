@@ -73,8 +73,8 @@ final class AppModel {
     private var songBackdrop: Backdrop? {
         guard nowPlaying.track != nil else { return nil }
         switch nowPlaying.motion {
-        case .clip(let url): return .video(url)
-        case .full(let url): return .followingVideo(url)
+        case .clip(let url): return .songVideo(url, follows: false)
+        case .full(let url): return .songVideo(url, follows: true)
         case nil: return nowPlaying.artworkFile.map(Backdrop.artwork)
         }
     }
