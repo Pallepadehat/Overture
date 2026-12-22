@@ -18,6 +18,7 @@ final class LockController {
     private(set) var isShowing = false
     private var watcher: Timer?
     private var displaysAsleep = false
+    private let wallpaper = LockWallpaper()
 
     init(model: AppModel) { self.model = model }
 
@@ -30,7 +31,7 @@ final class LockController {
             MainActor.assumeIsolated { self?.unlocked() }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { if self?.isShowing == true { self?.arrange() } }
+            MainActor.assumeIsolated { self?.updateWallpaper(); if self?.isShowing == true { self?.arrange() } }
         }
         let workspace = NSWorkspace.shared.notificationCenter
         for (name, asleep) in [(NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false)] {
@@ -39,13 +40,28 @@ final class LockController {
             }
         }
         PowerState.shared.observe { [weak self] in self?.update() }
+        updateWallpaper()
         if (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true { locked() }
+    }
+
+    /// Keeps macOS's own wallpaper and clock in step with the settings, ready for the next lock.
+    func updateWallpaper() {
+        guard !model.preferences.isTemporary || CommandLine.arguments.contains("--wallpaper") else { return }
+        let values = model.preferences.values, isOn = values.lockEnabled && LockSpace.shared != nil
+        wallpaper.update(isOn: isOn) { [model] in model.library.wallpaper(model.wallpaperID(for: $0)) }
+        SystemClock.setHidden(isOn && values.clock)
+    }
+
+    func stop() {
+        wallpaper.stop()
+        SystemClock.setHidden(false)
     }
 
     private func locked() {
         model.desktop.isLocked = true
         guard model.preferences.values.lockEnabled, LockSpace.shared != nil else { return }
         if isShowing { dismiss(animated: false) }
+        wallpaper.check()
         present(preview: false)
     }
 
@@ -60,7 +76,7 @@ final class LockController {
 
     #if DEBUG
     /// The real thing, over an unlocked desktop.
-    func presentAsLocked() { present(preview: false) }
+    func presentAsLocked() { wallpaper.check(); present(preview: false) }
     #endif
 
     private func present(preview: Bool) {
@@ -97,9 +113,9 @@ final class LockController {
         }
         for screen in connected {
             if let window = windows[screen.uuid] {
-                window.panel.setFrame(screen.frame, display: true)
+                window.setFrame(screen.frame)
             } else {
-                let window = LockWindow(screen: screen, model: model, state: state) { [weak self] in self?.dismiss() }
+                let window = LockWindow(screen: screen, model: model, state: state, wallpaper: state.isPreview ? nil : wallpaper.view(for: screen.uuid)) { [weak self] in self?.dismiss() }
                 windows[screen.uuid] = window
                 configure(window, id: screen.uuid)
                 window.open()
@@ -153,57 +169,56 @@ private final class ClickThroughHost<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Back to front: wallpaper, clock, the photo's subject, controls.
+/// The clock, the photo's subject and the player. Only a preview also holds the picture; on the
+/// real lock screen that is drawn in macOS's wallpaper, beneath its login controls.
 @MainActor
 final class LockWindow {
     let panel: NSPanel
-    let backdrop = BackdropView(frame: .zero)
-    private let root = NSView()
-    private let holder: FadingView
+    let backdrop: BackdropView
     private let isPreview: Bool
+    private let root = NSView()
     private let clock: NSView
-    private let controls: NSView
     private let model: AppModel
     private var subject: SubjectView?
-    private var subjectHolder: FadingView?
+    private var subjectHolder: NSView?
     private var subjectURL: URL?
     private let pixels: CGSize
 
-    init(screen: NSScreen, model: AppModel, state: LockModel, onCancel: @escaping () -> Void) {
+    init(screen: NSScreen, model: AppModel, state: LockModel, wallpaper: BackdropView?, onCancel: @escaping () -> Void) {
         let window = LockPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        window.allowsKey = state.isPreview
-        window.onCancel = onCancel
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
-        window.ignoresMouseEvents = !state.isPreview
         window.level = NSWindow.Level(rawValue: Int(Int32.max - 2))
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         window.canBecomeVisibleWithoutLogin = true
         window.appearance = NSAppearance(named: .darkAqua)
         window.alphaValue = 0
+        window.allowsKey = state.isPreview
+        window.onCancel = onCancel
+        window.ignoresMouseEvents = !state.isPreview
         panel = window
+        isPreview = state.isPreview
+        backdrop = wallpaper ?? BackdropView(frame: .zero)
         pixels = screen.pixelSize
         self.model = model
-        isPreview = state.isPreview
-        holder = FadingView(frame: .zero, fades: !state.isPreview)
 
         let id = screen.uuid
         clock = ClickThroughHost(rootView: LockClockLayer().environment(model).environment(state))
-        controls = ClickThroughHost(rootView: LockControlsLayer(screenID: id, close: onCancel).environment(model).environment(state))
+        let controls = ClickThroughHost(rootView: LockControlsLayer(screenID: id, close: onCancel).environment(model).environment(state))
         root.wantsLayer = true
         window.contentView = root
-        for view in [holder, clock, controls] {
+        for view in (isPreview ? [backdrop] : []) + [clock, controls] {
             view.frame = root.bounds
             view.autoresizingMask = [.width, .height]
             root.addSubview(view)
         }
-        backdrop.frame = holder.bounds
-        holder.addSubview(backdrop)
-        backdrop.onParallax = { [weak self] in self?.subject?.setParallax($0) }
+        backdrop.onParallax = { [weak self] offset in self?.subject?.setParallax(offset) }
     }
+
+    func setFrame(_ frame: CGRect) { panel.setFrame(frame, display: true) }
 
     func open() {
         LockSpace.shared?.adopt(panel)
@@ -214,6 +229,7 @@ final class LockWindow {
 
     func close(animated: Bool) {
         let panel = panel, backdrop = backdrop
+        backdrop.isActive = false
         guard animated else { backdrop.clear(); panel.orderOut(nil); return }
         NSAnimationContext.runAnimationGroup { $0.duration = 0.35; panel.animator().alphaValue = 0 } completionHandler: {
             MainActor.assumeIsolated { backdrop.clear(); panel.orderOut(nil) }
@@ -221,7 +237,7 @@ final class LockWindow {
     }
 
     func show(_ next: Backdrop, clock: PlaybackClock, subjectInFront: Bool) {
-        backdrop.show(next, clock: clock, separateSubject: subjectInFront)
+        backdrop.show(next, clock: clock)
         var url: URL?
         if subjectInFront, case .spatial(_, let file) = next { url = file }
         guard url != subjectURL else { return }
@@ -229,31 +245,30 @@ final class LockWindow {
         subjectHolder?.removeFromSuperview()
         subjectHolder = nil
         subject = nil
-        if let url {
-            let area = LockLayout.clockArea(root.bounds.size, model.preferences.values)
-            let view = SubjectView(url: url, size: pixels, clock: area) { [weak self] hidden in
-                guard let self, let view = self.subjectHolder, self.subjectURL == url else { return }
-                // Stepping in front is only nice while the time can still be read.
-                if hidden < 0.3 { self.root.addSubview(view, positioned: .above, relativeTo: self.clock) }
-            }
-            let holder = FadingView(frame: root.bounds, fades: !isPreview)
-            holder.autoresizingMask = [.width, .height]
-            view.frame = holder.bounds
-            holder.addSubview(view)
-            root.addSubview(holder, positioned: .below, relativeTo: self.clock)
-            subject = view
-            subjectHolder = holder
+        guard let url else { return }
+        // A second copy of what the wallpaper already shows, so where it ends can't be seen.
+        let holder = AboveLoginView(frame: root.bounds)
+        holder.isHidden = true
+        holder.autoresizingMask = [.width, .height]
+        let view = SubjectView(url: url, size: pixels, clock: LockLayout.clockArea(root.bounds.size, model.preferences.values)) { [weak holder] hidden in
+            // Stepping in front of the clock is only nice while the time can still be read.
+            holder?.isHidden = hidden >= 0.3
         }
+        view.frame = holder.bounds
+        view.autoresizingMask = [.width, .height]
+        holder.addSubview(view)
+        root.addSubview(holder, positioned: .above, relativeTo: self.clock)
+        subject = view
+        subjectHolder = holder
     }
 }
 
-/// Lets go of the bottom of the screen, where macOS keeps the password field and the list of
-/// people. They sit underneath, so anything drawn there would hide them.
-private final class FadingView: NSView {
-    init(frame: NSRect, fades: Bool) {
+/// Lets go above the bottom of the screen, where macOS keeps the password field and the list of
+/// people. Only for a copy of something the wallpaper shows in full.
+private final class AboveLoginView: NSView {
+    override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        guard fades else { return }
         let mask = CAGradientLayer(), base = LockLayout.loginArea
         mask.colors = [0, 0, 0.25, 0.75, 1].map { CGColor(gray: 0, alpha: $0) }
         mask.locations = [0, base - 0.01, base + 0.04, base + 0.1, base + 0.15].map { NSNumber(value: Double($0)) }

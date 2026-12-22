@@ -59,6 +59,7 @@ final class AppModel {
     func stop() {
         nowPlaying.stop()
         equalizer.stop()
+        lock.stop()
         if preferences.values.matchSystemWallpaper { SystemWallpaper.restore() }
     }
 
@@ -113,6 +114,7 @@ final class AppModel {
 
     private func settingsChanged(_ old: SettingsValues, _ new: SettingsValues) {
         desktop.update()
+        lock.updateWallpaper()
         lock.update()
         players.update()
         if old.source != new.source || old.mediaEnabled != new.mediaEnabled || old.otherApps != new.otherApps { nowPlaying.updateSystemPlayer() }
@@ -125,7 +127,8 @@ final class AppModel {
         if old.place != new.place || old.weather != new.weather || old.accessories != new.accessories { status.refresh() }
         if old.shuffle != new.shuffle { scheduleShuffle() }
         let choice = { (v: SettingsValues) in [v.wallpaper, "\(v.sameOnAllDisplays)"] + v.wallpaperByDisplay.sorted { $0.key < $1.key }.map(\.value) }
-        if new.matchSystemWallpaper, !old.matchSystemWallpaper || choice(old) != choice(new) { matchSystem() }
+        // The lock screen's own wallpaper already matches.
+        if new.matchSystemWallpaper, !new.lockEnabled, !old.matchSystemWallpaper || old.lockEnabled || choice(old) != choice(new) { matchSystem() }
         if old.matchSystemWallpaper, !new.matchSystemWallpaper { SystemWallpaper.restore() }
     }
 

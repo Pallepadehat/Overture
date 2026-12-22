@@ -28,7 +28,7 @@ struct GeneralPane: View {
             }
         }
         Card {
-            ToggleRow(title: "Match the macOS wallpaper", detail: "Also sets a full-resolution still as your system wallpaper, so the login area blends in. Your old picture returns when you turn this off or quit. macOS can’t restore an Aerial, so you’d pick that again yourself.", isOn: $p.values.matchSystemWallpaper)
+            ToggleRow(title: "Match the macOS wallpaper", detail: "Also sets a full-resolution still as your system wallpaper. Overture’s lock screen already does this while it’s on. Your old picture returns when you turn this off or quit. macOS can’t restore an Aerial, so you’d pick that again yourself.", isOn: $p.values.matchSystemWallpaper)
         }
     }
 
@@ -303,7 +303,7 @@ struct LockPane: View {
     var body: some View {
         @Bindable var p = model.preferences
         Card {
-            ToggleRow(title: "Use Overture’s lock screen", detail: LockSpace.shared == nil ? "This version of macOS doesn’t allow it." : "Start typing, or move to the bottom of the screen, to reach the password field.", isOn: $p.values.lockEnabled)
+            ToggleRow(title: "Use Overture’s lock screen", detail: LockSpace.shared == nil ? "This version of macOS doesn’t allow it." : "Fills the whole screen, with your profile picture and password field on top. Overture becomes your macOS wallpaper while it runs, and yours returns when you quit.", isOn: $p.values.lockEnabled)
             Line()
             Row(title: "See how it looks") { Button("Preview") { model.lock.togglePreview() }.buttonStyle(QuietButton()) }
         }

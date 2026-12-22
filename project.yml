@@ -16,7 +16,8 @@ targets:
   Overture:
     type: application
     platform: macOS
-    sources: [Sources, { path: Resources, excludes: ["*.plist", "*.entitlements"] }]
+    sources: [Sources, Shared, { path: Resources, excludes: ["*.plist", "*.entitlements"] }]
+    dependencies: [{ target: OvertureWallpaper }]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.patrickjak.overture
@@ -26,6 +27,18 @@ targets:
         ENABLE_APP_SANDBOX: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         MTL_FAST_MATH: YES
+  OvertureWallpaper:
+    type: extensionkit-extension
+    platform: macOS
+    sources: [Shared, { path: WallpaperExtension, excludes: ["*.plist", "*.entitlements"] }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.patrickjak.overture.WallpaperExtension
+        INFOPLIST_FILE: WallpaperExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: WallpaperExtension/WallpaperExtension.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: WallpaperExtension/Bridging.h
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
   OvertureTests:
     type: bundle.unit-test
     platform: macOS

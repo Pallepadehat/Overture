@@ -241,3 +241,43 @@ final class CatalogPlayerTests: XCTestCase {
         XCTAssertFalse(CatalogPlayer.isSame("", "Levitating"))
     }
 }
+
+final class WallpaperIndexTests: XCTestCase {
+    /// Choosing Overture must leave the screen saver alone, and undoing it must give back the exact file.
+    func testSelectsAndRestores() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let index = WallpaperIndex(file: folder.appending(path: "Index.plist"), backup: folder.appending(path: "backup.plist"))
+        let idle: [String: Any] = ["Content": ["Choices": [["Provider": "aerials"]]]]
+        let original = try PropertyListSerialization.data(fromPropertyList: [
+            "AllSpacesAndDisplays": ["Type": "idle", "Idle": idle], "SystemDefault": ["Type": "individual", "Desktop": idle, "Idle": idle],
+            "Displays": ["A": ["Type": "individual"]], "Spaces": [String: Any](),
+        ] as [String: Any], format: .binary, options: 0)
+        try original.write(to: index.file)
+
+        XCTAssertFalse(index.isSelected("ours"))
+        try index.select("ours", choice: "live")
+        XCTAssertTrue(index.isSelected("ours"))
+        let changed = try PropertyListSerialization.propertyList(from: Data(contentsOf: index.file), format: nil) as! [String: Any]
+        let all = changed["AllSpacesAndDisplays"] as! [String: Any]
+        XCTAssertTrue((all["Idle"] as? NSDictionary) == (idle as NSDictionary))
+        XCTAssertTrue(try index.restore(replacing: "ours"))
+        XCTAssertTrue(try Data(contentsOf: index.file) == original)
+        XCTAssertFalse(index.hasBackup)
+    }
+
+    /// A wallpaper picked in System Settings meanwhile is the user's newest choice.
+    func testKeepsANewerChoice() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let index = WallpaperIndex(file: folder.appending(path: "Index.plist"), backup: folder.appending(path: "backup.plist"))
+        try PropertyListSerialization.data(fromPropertyList: ["Displays": [String: Any]()], format: .binary, options: 0).write(to: index.file)
+        try index.select("ours", choice: "live")
+        try index.select("someone else", choice: "x")
+        let newer = try Data(contentsOf: index.file)
+        XCTAssertFalse(try index.restore(replacing: "ours"))
+        XCTAssertTrue(try Data(contentsOf: index.file) == newer)
+    }
+}

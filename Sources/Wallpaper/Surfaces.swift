@@ -10,7 +10,10 @@ class Surface: NSView {
     var isSpatial: Bool { false }
     /// Whether it may use power to move right now.
     var isActive = false
-    var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    /// The display it's for, when it's drawn in the macOS wallpaper rather than a window.
+    var detachedScreen: NSScreen?
+    var screen: NSScreen? { window?.screen ?? detachedScreen ?? .main }
+    var scale: CGFloat { window?.backingScaleFactor ?? screen?.backingScaleFactor ?? 2 }
     var pixels: CGSize { CGSize(width: bounds.width * scale, height: bounds.height * scale) }
 
     override init(frame: NSRect) {
@@ -23,6 +26,8 @@ class Surface: NSView {
 
     func begin() {}
     func end() {}
+    /// AppKit only lays out views in a window.
+    func arrange() { if window == nil { layout() } else { needsLayout = true } }
     func setParallax(_ offset: SIMD2<Float>) {}
 
     static func still(_ layer: CALayer = CALayer()) -> CALayer {
@@ -89,19 +94,17 @@ final class ImageSurface: Surface {
 final class SpatialSurface: Surface {
     private let backgroundURL: URL, subjectURL: URL
     private let back = Surface.still(), front = Surface.still()
-    private let showsSubject: Bool
     private var loadedFor = CGSize.zero
     private var task: Task<Void, Never>?
     override var isSpatial: Bool { true }
 
-    init(background: URL, subject: URL, showsSubject: Bool = true) {
+    init(background: URL, subject: URL) {
         backgroundURL = background
         subjectURL = subject
-        self.showsSubject = showsSubject
         super.init(frame: .zero)
         layer?.masksToBounds = true
         layer?.addSublayer(back)
-        if showsSubject { layer?.addSublayer(front) }
+        layer?.addSublayer(front)
         setParallax(.zero)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -121,11 +124,11 @@ final class SpatialSurface: Surface {
         let size = pixels
         guard size.width > 0, size != loadedFor else { return }
         loadedFor = size
-        needsLayout = true
+        arrange()
         task?.cancel()
-        task = Task { [backgroundURL, subjectURL, showsSubject] in
+        task = Task { [backgroundURL, subjectURL] in
             async let b = SharedImages.shared.image(backgroundURL, covering: size)
-            async let f = showsSubject ? SharedImages.shared.image(subjectURL, covering: size) : nil
+            async let f = SharedImages.shared.image(subjectURL, covering: size)
             let (backImage, frontImage) = await (b, f)
             guard !Task.isCancelled else { return }
             back.contents = backImage
@@ -267,7 +270,7 @@ final class VideoSurface: Surface {
             let picture = isSong && url.isFileURL ? await Letterbox.measure(url) : nil
             guard let self, !Task.isCancelled else { return }
             self.picture = picture
-            self.needsLayout = true
+            self.arrange()
             self.ready = self.video.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
                 guard layer.isReadyForDisplay else { return }
                 Task { @MainActor in self?.onReady?(); self?.onReady = nil }
@@ -341,7 +344,7 @@ final class SceneSurface: Surface {
     private func restart() {
         link?.invalidate()
         link = nil
-        guard isActive, let screen = window?.screen ?? NSScreen.main else { draw(); return }
+        guard isActive, let screen else { draw(); return }
         // From the screen rather than the view: a view's link stops above the lock screen.
         let link = screen.displayLink(target: self, selector: #selector(tick))
         let rate: Float = smooth ? 60 : 30
@@ -379,6 +382,23 @@ final class BackdropView: NSView {
     /// Lets the Lock Screen move its own copy of the subject in step.
     var onParallax: ((SIMD2<Float>) -> Void)?
     var fade: TimeInterval = 0.9
+    /// Set when the view isn't in a window but in the macOS wallpaper. AppKit then leaves its
+    /// layers alone, so they are attached, laid out and faded here.
+    var detachedScreen: NSScreen? {
+        didSet {
+            surface?.detachedScreen = detachedScreen
+            // While empty, the still beneath shows through.
+            layer?.backgroundColor = detachedScreen == nil ? .black : .clear
+        }
+    }
+
+    func arrangeDetached() {
+        guard window == nil else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for view in retiring + [surface].compactMap(\.self) { view.frame = bounds; view.layer?.frame = bounds; view.layout() }
+        CATransaction.commit()
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -405,22 +425,28 @@ final class BackdropView: NSView {
 
     func follow(_ clock: PlaybackClock) { (surface as? VideoSurface)?.follow(clock) }
 
-    func show(_ next: Backdrop, clock: PlaybackClock = .stopped, separateSubject: Bool = false) {
+    func show(_ next: Backdrop, clock: PlaybackClock = .stopped) {
         guard next != backdrop else { return }
         backdrop = next
         let view: Surface = switch next {
         case .scene(let spec): SceneSurface(spec: spec)
         case .image(let url): ImageSurface(url: url)
         case .artwork(let url): ImageSurface(url: url, softened: true)
-        case .spatial(let back, let subject): SpatialSurface(background: back, subject: subject, showsSubject: !separateSubject)
+        case .spatial(let back, let subject): SpatialSurface(background: back, subject: subject)
         case .video(let url): VideoSurface(url: url)
         case .songVideo(let url, let follows): VideoSurface(url: url, following: follows ? clock : nil, isSong: true)
         }
         let old = surface
         surface = view
+        view.detachedScreen = detachedScreen
         view.frame = bounds
         view.alphaValue = old == nil ? 1 : 0
         addSubview(view)
+        if detachedScreen != nil, let shown = view.layer {
+            shown.opacity = old == nil ? 1 : 0
+            if shown.superlayer !== layer { layer?.addSublayer(shown) }
+            arrangeDetached()
+        }
         (view as? SceneSurface)?.smooth = smooth
         view.onReady = { [weak self, weak view] in
             guard let self, let view, view === self.surface else { return }
@@ -434,26 +460,43 @@ final class BackdropView: NSView {
     }
 
     private func crossfade(from old: Surface, to new: Surface) {
+        if detachedScreen != nil, let shown = new.layer {
+            let animation = CABasicAnimation(keyPath: "opacity")
+            animation.fromValue = 0
+            animation.duration = fade
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.retire() } }
+            shown.opacity = 1
+            shown.add(animation, forKey: "fade")
+            CATransaction.commit()
+            return
+        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = fade
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             new.animator().alphaValue = 1
         } completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                // Anything older than the surface that just arrived is hidden behind it now.
-                for view in self.retiring where view !== self.surface {
-                    view.end()
-                    view.removeFromSuperview()
-                }
-                self.retiring.removeAll()
-            }
+            MainActor.assumeIsolated { self?.retire() }
         }
+    }
+
+    /// Anything older than the surface that just arrived is hidden behind it now.
+    private func retire() {
+        for view in retiring where view !== surface { discard(view) }
+        retiring.removeAll()
+    }
+
+    private func discard(_ view: Surface) {
+        view.end()
+        view.removeFromSuperview()
+        if detachedScreen != nil { view.layer?.removeFromSuperlayer() }
     }
 
     func clear() {
         Parallax.shared.remove(self)
-        for view in retiring + [surface].compactMap(\.self) { view.end(); view.removeFromSuperview() }
+        for view in retiring + [surface].compactMap(\.self) { discard(view) }
         retiring = []
         surface = nil
         backdrop = nil

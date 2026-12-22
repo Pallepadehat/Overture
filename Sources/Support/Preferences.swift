@@ -124,7 +124,7 @@ final class Preferences {
     private static let key = "settings"
     private let store: UserDefaults
     /// Launches with test arguments leave the saved settings alone.
-    @ObservationIgnored private let isTemporary: Bool
+    @ObservationIgnored let isTemporary: Bool
 
     var values: SettingsValues {
         didSet {

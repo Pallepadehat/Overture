@@ -1,6 +1,6 @@
 import AppKit
 
-/// A WindowServer space drawn above the lock screen; windows moved into it show there.
+/// A WindowServer space above the lock screen, for the clock and the player.
 ///
 /// macOS has no public API for this. Every function is looked up at runtime, so if an update
 /// removes one, `shared` is nil and the ordinary lock screen simply appears instead.
