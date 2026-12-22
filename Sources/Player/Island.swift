@@ -111,8 +111,8 @@ struct IslandView: View {
         ZStack {
             if hasGlass { Color.clear.glassEffect(.clear.tint(.black.opacity(0.2)), in: shape) }
             LinearGradient(stops: [
-                .init(color: .black, location: 0), .init(color: .black, location: 0.42), .init(color: .black.opacity(0.86), location: 0.58),
-                .init(color: .black.opacity(0.52), location: 0.8), .init(color: .black.opacity(0.26), location: 1),
+                .init(color: .black, location: 0), .init(color: .black, location: 0.4), .init(color: .black.opacity(0.8), location: 0.54),
+                .init(color: .black.opacity(0.36), location: 0.76), .init(color: .black.opacity(0.1), location: 1),
             ], startPoint: .top, endPoint: .bottom).clipShape(shape)
             SoundGlow(scale: 0.6).frame(height: 110).frame(maxHeight: .infinity, alignment: .bottom).clipShape(shape).opacity(isOpen ? 1 : 0)
             shape.fill(.black).opacity(isOpen ? 0 : 1)

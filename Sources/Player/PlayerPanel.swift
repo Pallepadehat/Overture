@@ -21,6 +21,13 @@ final class PlayerPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { true }
+
+    // Glass goes flat and grey in a window that isn't focused, and these almost never are. AppKit
+    // asks these privately; if it ever stops, the glass is only a little duller.
+    @objc(_hasActiveAppearance) private var hasActiveLook: Bool { true }
+    @objc(_hasKeyAppearance) private var hasKeyLook: Bool { true }
+    @objc(_hasActiveControls) private var hasActiveControlsLook: Bool { true }
+
     override func cancelOperation(_ sender: Any?) { onEscape?() }
     /// Panels hang past the screen's edge on purpose; the clear part doesn't matter.
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
