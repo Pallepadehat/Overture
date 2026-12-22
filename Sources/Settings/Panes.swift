@@ -138,6 +138,61 @@ struct WallpapersPane: View {
     }
 }
 
+struct PlayersPane: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var p = model.preferences
+        let v = p.values
+        Card {
+            ToggleRow(title: "Dynamic Island", detail: "Lives in the notch. Point at it to open the player.", isOn: $p.values.island)
+            if v.island {
+                Line()
+                ToggleRow(title: "On every display", detail: "Also draws one on displays without a notch.", isOn: $p.values.islandOnAllDisplays)
+                Line()
+                ToggleRow(title: "Announce new songs", isOn: $p.values.islandPeek)
+            }
+        }
+        Card {
+            ToggleRow(title: "Dock player", detail: "Sits on the Dock, wherever yours is. Click it for the queue.", isOn: $p.values.dockPlayer)
+            Line()
+            ToggleRow(title: "Song in the menu bar", isOn: $p.values.menuBarPlayer)
+        }
+        Card {
+            ToggleRow(title: "Floating player", detail: "Drag it anywhere. Click the cover to change its size.", isOn: $p.values.floatingPlayer)
+            Line()
+            PickerRow(title: "Size", options: FloatingStyle.allCases, label: \.title, selection: $p.values.floatingStyle)
+        }
+        Card {
+            Row(title: "Search from anywhere", detail: "Opens the floating player, ready to type.") {
+                Picker("Shortcut", selection: $p.values.hotKey) { ForEach(HotKeyChoice.allCases) { Text($0.title).tag($0) } }.labelsHidden().fixedSize()
+            }
+            Line()
+            ToggleRow(title: "Search all of Apple Music", detail: "Your own library plays right away. Other songs open in your music app.", isOn: $p.values.searchAppleMusic)
+        }
+        Card {
+            PickerRow(title: "Glass", options: GlassLook.allCases, label: \.title, selection: $p.values.glass)
+            Line()
+            ToggleRow(title: "Sound glow", detail: "Light in the cover’s colour, also on the lock screen.", isOn: $p.values.glow)
+            if v.glow { Line(); SliderRow(title: "Glow strength", value: $p.values.glowStrength, range: 0.3...1.2) }
+            Line()
+            ToggleRow(title: "Move with the real sound", detail: "Listens to your music player only, and only while it plays. macOS shows its recording dot meanwhile. When off, the glow moves gently on its own.", isOn: $p.values.reactive)
+        }
+        if v.reactive, model.equalizer.state == .needsPermission { AudioPermissionCard() }
+    }
+}
+
+struct AudioPermissionCard: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Card {
+            Row(title: "Permission needed", detail: "Allow Overture under Screen & System Audio Recording. Your music plays normally until then.") {
+                Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!) }.buttonStyle(QuietButton())
+                Button("Try Again") { model.equalizer.retry() }.buttonStyle(QuietButton())
+            }
+        }
+    }
+}
+
 struct MediaPane: View {
     @Environment(AppModel.self) private var model
 
@@ -157,7 +212,10 @@ struct MediaPane: View {
                 .padding(14)
             }
             Note("Auto shows whichever app is playing. Pick Spotify or Music to only ever show that app.")
-            ForEach(Player.allCases.filter { model.nowPlaying.access[$0] == .denied }, id: \.self) { player in
+            if p.values.source == .auto {
+                Card { ToggleRow(title: "Other apps too", detail: "Videos and music in browsers and elsewhere. Controlling them needs Accessibility, which macOS asks for the first time.", isOn: $p.values.otherApps) }
+            }
+            ForEach(Player.scriptable.filter { model.nowPlaying.access[$0] == .denied }, id: \.self) { player in
                 Card {
                     Row(title: "\(player.name) is blocked", detail: "Allow Overture under Automation in Privacy & Security, then come back.") {
                         Button("Open Settings") { openPrivacy("Automation") }.buttonStyle(QuietButton())
@@ -178,12 +236,7 @@ struct MediaPane: View {
             Card { ToggleRow(title: "EQ", detail: eqDetail, isOn: $p.values.equalizer) }
             if p.values.equalizer {
                 if model.equalizer.state == .needsPermission {
-                    Card {
-                        Row(title: "Permission needed", detail: "Allow Overture under Screen & System Audio Recording. Your music plays normally until then.") {
-                            Button("Open Settings") { openPrivacy("AudioCapture") }.buttonStyle(QuietButton())
-                            Button("Try Again") { model.equalizer.retry() }.buttonStyle(QuietButton())
-                        }
-                    }
+                    AudioPermissionCard()
                 }
                 Card {
                     HStack(spacing: 0) {
@@ -378,7 +431,7 @@ struct AboutPane: View {
         Card {
             VStack(alignment: .leading, spacing: 8) {
             Text("What leaves your Mac").font(.system(size: 13, weight: .semibold))
-            Text("Song titles and artists go to LRCLIB for lyrics and to Apple for covers and videos. The weather town goes to Open-Meteo. There are no accounts and no analytics. Turn off Lyrics, Music videos and Full-size artwork, and nothing about your music is sent.")
+            Text("Song titles and artists go to LRCLIB for lyrics and to Apple for covers and videos. What you type in search goes to Apple too, unless you turn off Search all of Apple Music. The weather town goes to Open-Meteo. There are no accounts and no analytics. Turn off Lyrics, Music videos and Full-size artwork, and nothing about your music is sent.")
                 .font(.system(size: 12)).foregroundStyle(.white.opacity(0.65)).lineSpacing(2)
             }
             .padding(14)

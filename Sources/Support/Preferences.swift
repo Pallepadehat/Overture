@@ -34,6 +34,26 @@ enum ClockFace: String, Codable, CaseIterable, Identifiable {
     var title: String { rawValue.capitalized }
 }
 
+enum FloatingStyle: String, Codable, CaseIterable, Identifiable {
+    case art, compact
+    var id: Self { self }
+    var title: String { self == .art ? "Large art" : "Compact" }
+}
+
+enum GlassLook: String, Codable, CaseIterable, Identifiable {
+    case clear, tinted, dark
+    var id: Self { self }
+    var title: String { rawValue.capitalized }
+}
+
+enum HotKeyChoice: String, Codable, CaseIterable, Identifiable {
+    case off, controlOptionM, controlOptionSpace, optionCommandM
+    var id: Self { self }
+    var title: String {
+        switch self { case .off: "Off"; case .controlOptionM: "⌃⌥M"; case .controlOptionSpace: "⌃⌥Space"; case .optionCommandM: "⌥⌘M" }
+    }
+}
+
 struct Place: Codable, Equatable, Hashable {
     var name: String
     var latitude: Double
@@ -60,8 +80,25 @@ struct SettingsValues: Codable, Equatable {
     var onlineArtwork = true
     var musicVideos = true
     var artOnDesktop = false
+    var otherApps = true
+    /// Listens to the player's output to drive the glow and waveform.
+    var reactive = true
+    var glow = true
+    var glowStrength = 0.8
     var equalizer = false
     var equalizerGains: [Double] = [0, 0, 0, 0, 0]
+
+    // Players
+    var island = true
+    var islandOnAllDisplays = true
+    var islandPeek = true
+    var menuBarPlayer = true
+    var dockPlayer = true
+    var floatingPlayer = false
+    var floatingStyle = FloatingStyle.art
+    var glass = GlassLook.clear
+    var hotKey = HotKeyChoice.controlOptionM
+    var searchAppleMusic = true
 
     // Lock Screen
     var lockEnabled = true
@@ -86,11 +123,13 @@ struct SettingsValues: Codable, Equatable {
 final class Preferences {
     private static let key = "settings"
     private let store: UserDefaults
+    /// Launches with test arguments leave the saved settings alone.
+    @ObservationIgnored private let isTemporary: Bool
 
     var values: SettingsValues {
         didSet {
             guard values != oldValue else { return }
-            if let data = try? JSONEncoder().encode(values) { store.set(data, forKey: Self.key) }
+            if !isTemporary, let data = try? JSONEncoder().encode(values) { store.set(data, forKey: Self.key) }
             onChange?(oldValue, values)
         }
     }
@@ -99,6 +138,7 @@ final class Preferences {
 
     init(store: UserDefaults = .standard) {
         self.store = store
+        isTemporary = store === UserDefaults.standard && CommandLine.arguments.contains { $0.hasPrefix("--") }
         values = store.data(forKey: Self.key).flatMap(Self.decode) ?? SettingsValues()
     }
 

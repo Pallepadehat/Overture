@@ -83,7 +83,7 @@ struct LockControlsLayer: View {
                             .padding(.bottom, proxy.size.height * (LockLayout.loginArea + 0.05))
                     }
                 }
-                if state.isPreview { PreviewHint(close: close) }
+                if state.isPreview { PreviewHint(scale: s, height: proxy.size.height * LockLayout.loginArea, close: close) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .animation(.smooth(duration: 0.6), value: expanded)
@@ -100,16 +100,24 @@ struct LockControlsLayer: View {
     }
 }
 
+/// The preview can't show macOS's own profile picture and password field, so it says where they go.
 private struct PreviewHint: View {
+    let scale: CGFloat
+    let height: CGFloat
     let close: () -> Void
+
     var body: some View {
         Button(action: close) {
-            Text("Preview. Press Esc to close.").font(.callout.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 9)
+            VStack(spacing: 3 * scale) {
+                Text("Your macOS profile and password field appear here").font(.system(size: 13 * scale, weight: .semibold))
+                Text("Preview. Press Esc to close.").font(.system(size: 12 * scale)).foregroundStyle(.white.opacity(0.7))
+            }
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.5), radius: 5)
+        .frame(height: height)
         .frame(maxHeight: .infinity, alignment: .bottom)
-        .padding(.bottom, 44)
     }
 }
 
@@ -221,7 +229,7 @@ private struct CoverButton: View {
             .frame(width: side, height: side)
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.75) }
-            .shadow(color: .black.opacity(side > 100 ? 0.42 : 0.2), radius: side * 0.09, y: side * 0.045)
+            .shadow(color: .black.opacity(side > 100 ? 0.35 : 0), radius: side * 0.09, y: side * 0.045)
             .scaleEffect(isHovered ? 1.02 : 1)
         }
         .buttonStyle(.plain)
@@ -249,10 +257,7 @@ private struct PlayerCard: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: isExpanded ? .center : .leading)
                 if !isExpanded {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 17 * s, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.8))
-                        .symbolEffect(.variableColor.iterative, options: .speed(0.6), isActive: playing.isPlaying)
+                    Waveform(isPlaying: playing.isPlaying).frame(width: 21 * s, height: 18 * s).opacity(0.85)
                 }
             }
             ProgressBar(scale: s)
@@ -276,8 +281,8 @@ private struct PlayerCard: View {
         .padding(.horizontal, 20 * s)
         .padding(.vertical, 15 * s)
         .frame(width: 350 * s)
+        .background { SoundGlow(scale: 0.8).clipShape(.rect(cornerRadius: 26 * s, style: .continuous)) }
         .glassEffect(.clear.tint(.black.opacity(0.22)), in: .rect(cornerRadius: 26 * s, style: .continuous))
-        .shadow(color: .black.opacity(0.18), radius: 18 * s, y: 6 * s)
     }
 
     private func control(_ symbol: String, _ size: CGFloat, _ label: String, action: @escaping () -> Void) -> some View {

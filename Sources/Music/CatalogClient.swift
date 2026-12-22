@@ -36,8 +36,47 @@ struct CatalogClient {
         func distance(_ item: Item) -> Double { abs((item.trackTimeMillis ?? 0) / 1000 - track.duration) }
         guard let item = items.min(by: { distance($0) < distance($1) }) else { return nil }
         // The same address serves any size up to the original's; 3000 px covers a 6K display well.
-        let art = item.artworkUrl100.flatMap { URL(string: $0.absoluteString.replacingOccurrences(of: "100x100bb", with: "3000x3000bb")) }
+        let art = item.artworkUrl100?.resized(3000)
         return Song(artworkURL: art, albumPageURL: item.collectionViewUrl)
+    }
+
+    struct Hit: Identifiable, Equatable, Sendable {
+        var id: String { page.absoluteString }
+        var title: String
+        var artist: String
+        var artworkURL: URL?
+        var page: URL
+    }
+
+    /// Songs in the whole Apple Music catalogue.
+    func songs(matching text: String, limit: Int = 12) async throws -> [Hit] {
+        struct Reply: Decodable { struct Song: Decodable { var trackName: String?; var artistName: String?; var artworkUrl100: URL?; var trackViewUrl: URL? }; var results: [Song] }
+        let reply = try await Web.json(Reply.self, "https://itunes.apple.com/search", [
+            "term": text, "media": "music", "entity": "song", "limit": String(limit), "country": Locale.current.region?.identifier ?? "US",
+        ])
+        return reply.results.compactMap { song in
+            guard let title = song.trackName, let page = song.trackViewUrl else { return nil }
+            return Hit(title: title, artist: song.artistName ?? "", artworkURL: song.artworkUrl100?.resized(160), page: page)
+        }
+    }
+
+    /// The songs after this one on its album, which is what plays next when it was started from there.
+    func rest(ofAlbumWith track: Track) async throws -> [Hit] {
+        struct Song: Decodable { var trackName: String?; var artistName: String?; var collectionName: String?; var collectionId: Int?; var artworkUrl100: URL?; var trackViewUrl: URL? }
+        struct Reply: Decodable { var results: [Song] }
+        let country = Locale.current.region?.identifier ?? "US"
+        func isThis(_ song: Song) -> Bool { TrackMatch.matches(title: song.trackName ?? "", artist: song.artistName ?? "", track) }
+        let found = try await Web.json(Reply.self, "https://itunes.apple.com/search", [
+            "term": "\(track.artist) \(track.title) \(track.album)", "media": "music", "entity": "song", "limit": "20", "country": country,
+        ]).results
+        let album = TrackMatch.normalized(track.album)
+        guard let id = found.first(where: { isThis($0) && TrackMatch.normalized($0.collectionName ?? "") == album })?.collectionId else { return [] }
+        let songs = try await Web.json(Reply.self, "https://itunes.apple.com/lookup", ["id": String(id), "entity": "song", "limit": "200", "country": country]).results.filter { $0.trackName != nil }
+        guard let index = songs.firstIndex(where: isThis) else { return [] }
+        return songs[(index + 1)...].prefix(30).compactMap { song in
+            guard let title = song.trackName, let page = song.trackViewUrl else { return nil }
+            return Hit(title: title, artist: song.artistName ?? "", artworkURL: song.artworkUrl100?.resized(160), page: page)
+        }
     }
 
     private func search(_ track: Track, media: String, country: String) async throws -> [Item] {
@@ -59,5 +98,12 @@ enum LocalVideos {
             guard let dash = name.range(of: " - ") else { return false }
             return TrackMatch.matches(title: String(name[dash.upperBound...]), artist: String(name[..<dash.lowerBound]), track)
         }
+    }
+}
+
+extension URL {
+    /// Apple's image servers make any size on request; the size is part of the address.
+    func resized(_ side: Int) -> URL {
+        URL(string: absoluteString.replacing(/\d+x\d+bb/, with: "\(side)x\(side)bb")) ?? self
     }
 }

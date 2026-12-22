@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, wallpapers, media, lock, clock, battery, accessories, weather, about
+    case general, wallpapers, players, media, lock, clock, battery, accessories, weather, about
     var id: Self { self }
 
     var title: String {
@@ -16,6 +16,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape"
         case .wallpapers: "photo.fill"
+        case .players: "pip.fill"
         case .media: "play.fill"
         case .lock: "lock.fill"
         case .clock: "clock.fill"
@@ -31,6 +32,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .general: "login start motion live battery frame rate performance spatial parallax tilt"
         case .wallpapers: "image video 6k import display monitor shuffle spatial"
+        case .players: "island notch dock menu bar floating glow waveform search shortcut hotkey glass"
         case .media: "spotify apple music source equalizer eq music video artwork desktop"
         case .lock: "lyrics player art subject depth"
         case .clock: "time font stretch size glass"
@@ -41,7 +43,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         }
     }
 
-    static let main: [SettingsSection] = [.general, .wallpapers, .media, .lock]
+    static let main: [SettingsSection] = [.general, .wallpapers, .players, .media, .lock]
     static let overlays: [SettingsSection] = [.clock, .weather, .battery, .accessories]
 }
 
@@ -182,6 +184,7 @@ struct SettingsView: View {
         switch navigation.section {
         case .general: GeneralPane()
         case .wallpapers: WallpapersPane()
+        case .players: PlayersPane()
         case .media: MediaPane()
         case .lock: LockPane()
         case .clock: ClockPane()

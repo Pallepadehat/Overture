@@ -9,6 +9,13 @@ final class AppModel {
     let nowPlaying: NowPlaying
     let equalizer: Equalizer
     let status: Status
+    let search: MusicSearch
+    let outputs = AudioOutputs()
+    @ObservationIgnored private(set) lazy var players = PlayersController(model: self)
+    /// Set by the app delegate, which owns the window.
+    @ObservationIgnored var showSettings: (SettingsSection?) -> Void = { _ in }
+    func openSettings(_ section: SettingsSection? = nil) { showSettings(section) }
+
     @ObservationIgnored private(set) lazy var desktop = DesktopController(model: self)
     @ObservationIgnored private(set) lazy var lock = LockController(model: self)
     @ObservationIgnored private var shuffleTimer: Timer?
@@ -19,6 +26,7 @@ final class AppModel {
         nowPlaying = NowPlaying(preferences: preferences)
         equalizer = Equalizer(preferences: preferences)
         status = Status(preferences: preferences)
+        search = MusicSearch(nowPlaying: nowPlaying, preferences: preferences)
     }
 
     func start() {
@@ -26,6 +34,7 @@ final class AppModel {
         desktop.start()
         lock.start()
         nowPlaying.start()
+        players.start()
         nowPlaying.wantsMotion = wantsDesktopMotion
         scheduleShuffle()
         watch { [weak self] in
@@ -36,11 +45,19 @@ final class AppModel {
             guard let self else { return }
             lock.update()
             if preferences.values.artOnDesktop { desktop.update(); desktop.follow(nowPlaying.clock) }
-            equalizer.update(player: nowPlaying.track?.player, isPlaying: nowPlaying.isPlaying)
+            equalizer.update(player: nowPlaying.track?.appID, isPlaying: nowPlaying.isPlaying)
         }
     }
 
+    func loadQueue() async {
+        #if DEBUG
+        if nowPlaying.isDemo { search.fillDemoQueue(); return }
+        #endif
+        await search.loadQueue()
+    }
+
     func stop() {
+        nowPlaying.stop()
         equalizer.stop()
         if preferences.values.matchSystemWallpaper { SystemWallpaper.restore() }
     }
@@ -97,12 +114,14 @@ final class AppModel {
     private func settingsChanged(_ old: SettingsValues, _ new: SettingsValues) {
         desktop.update()
         lock.update()
+        players.update()
+        if old.source != new.source || old.mediaEnabled != new.mediaEnabled || old.otherApps != new.otherApps { nowPlaying.updateSystemPlayer() }
         nowPlaying.wantsMotion = wantsDesktopMotion || (lock.isShowing && new.lockExpanded)
         if old.source != new.source || old.mediaEnabled != new.mediaEnabled { nowPlaying.refresh() }
         if old.onlineArtwork != new.onlineArtwork || old.musicVideos != new.musicVideos || (new.lyrics && nowPlaying.lyrics == .none) {
             nowPlaying.reloadDetails()
         }
-        if old.equalizer != new.equalizer || old.equalizerGains != new.equalizerGains { equalizer.update() }
+        if old.equalizer != new.equalizer || old.equalizerGains != new.equalizerGains || old.reactive != new.reactive { equalizer.update() }
         if old.place != new.place || old.weather != new.weather || old.accessories != new.accessories { status.refresh() }
         if old.shuffle != new.shuffle { scheduleShuffle() }
         let choice = { (v: SettingsValues) in [v.wallpaper, "\(v.sameOnAllDisplays)"] + v.wallpaperByDisplay.sorted { $0.key < $1.key }.map(\.value) }

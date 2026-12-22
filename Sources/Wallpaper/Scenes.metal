@@ -170,3 +170,45 @@ fragment float4 sceneFragment(Varying in [[stage_in]], constant Uniforms &u [[bu
     col += (hash(in.position.xy * 0.731 + 0.17) - 0.5) / 400;
     return float4(col, 1);
 }
+
+// MARK: Sound glow
+
+struct GlowUniforms {
+    float2 size;
+    float time;
+    float strength;
+    float4 color;
+    float4 low;    // six levels, low notes first
+    float4 high;
+};
+
+static float glowLevel(constant GlowUniforms &u, int i) {
+    i = clamp(i, 0, 5);
+    return i < 4 ? u.low[i] : u.high[i - 4];
+}
+
+// Six wide, soft bumps side by side, so the edge rolls and never spikes. Low notes in the middle.
+static float hill(float x, constant GlowUniforms &u, float shift) {
+    const int order[6] = {4, 2, 0, 1, 3, 5};
+    float sum = 0, weight = 0;
+    for (int k = 0; k < 6; k++) {
+        float at = (float(k) + 0.5) / 6 + 0.035 * sin(u.time * 0.6 + shift + float(k) * 1.7);
+        float w = exp(-pow((x - at) * 6.2, 2.0));
+        sum += w * glowLevel(u, order[k]);
+        weight += w;
+    }
+    return sum / weight;
+}
+
+// Light welling up from the bottom edge, moving with the music. Premultiplied, over anything.
+fragment float4 glowFragment(Varying in [[stage_in]], constant GlowUniforms &u [[buffer(0)]]) {
+    float2 uv = in.position.xy / u.size;
+    float y = 1 - uv.y;
+    float front = 0.06 + 0.62 * hill(uv.x, u, 0.0);
+    float back = 0.16 + 0.80 * hill(uv.x, u, 2.1);
+    float a = 0.44 * smoothstep(front + 0.10, front - 0.42, y) + 0.40 * smoothstep(back + 0.12, back - 0.60, y);
+    float3 col = mix(u.color.rgb, float3(1), 0.16 * smoothstep(0.4, 0.0, y));
+    a = saturate(a * u.strength) * smoothstep(1.0, 0.72, y);
+    a += (hash(in.position.xy) - 0.5) / 255 * step(0.004, a);
+    return float4(col * a, a);
+}

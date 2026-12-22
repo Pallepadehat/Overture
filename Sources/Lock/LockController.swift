@@ -5,8 +5,6 @@ import SwiftUI
 @MainActor @Observable
 final class LockModel {
     var isPreview = false
-    /// The login controls are being used, so the art makes room for them.
-    var isLoginOpen = false
     /// Where each window has something to click, measured from its top-left corner.
     @ObservationIgnored var regions: [String: [String: CGRect]] = [:]
 }
@@ -20,7 +18,6 @@ final class LockController {
     private(set) var isShowing = false
     private var watcher: Timer?
     private var displaysAsleep = false
-    private var openUntil = Date.distantPast
 
     init(model: AppModel) { self.model = model }
 
@@ -61,12 +58,16 @@ final class LockController {
         if isShowing { if state.isPreview { dismiss() } } else { present(preview: true) }
     }
 
+    #if DEBUG
+    /// The real thing, over an unlocked desktop.
+    func presentAsLocked() { present(preview: false) }
+    #endif
+
     private func present(preview: Bool) {
         isShowing = true
         state.isPreview = preview
-        state.isLoginOpen = false
         if preview, model.nowPlaying.track == nil { model.nowPlaying.startDemo() }
-        model.nowPlaying.isWatched = true
+        model.nowPlaying.setWatched(true, by: "lock")
         model.status.isWatched = true
         arrange()
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.watchInput() } }
@@ -79,7 +80,7 @@ final class LockController {
         isShowing = false
         watcher?.invalidate()
         watcher = nil
-        model.nowPlaying.isWatched = false
+        model.nowPlaying.setWatched(false, by: "lock")
         model.nowPlaying.wantsMotion = model.wantsDesktopMotion
         model.nowPlaying.stopDemo()
         model.status.isWatched = false
@@ -131,32 +132,11 @@ final class LockController {
     private func watchInput() {
         guard !displaysAsleep else { return }
         let mouse = NSEvent.mouseLocation
-        var overControls = false
         for (id, window) in windows {
             let frame = window.panel.frame
             let point = CGPoint(x: mouse.x - frame.minX, y: frame.maxY - mouse.y)
             let hit = frame.contains(mouse) && (state.regions[id]?.values.contains { $0.contains(point) } ?? false)
-            overControls = overControls || hit
             window.panel.ignoresMouseEvents = !hit && !state.isPreview
-        }
-        guard !state.isPreview else { return }
-
-        // These counters keep running while the password field blocks everything else. They
-        // say when a key was last pressed, never which one.
-        let sinceKey = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)
-        let sinceMove = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)
-        let sinceClick = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .leftMouseDown)
-        let nearLogin = windows.values.contains { w in
-            let f = w.panel.frame
-            return f.contains(mouse) && mouse.y < f.minY + f.height * LockLayout.loginArea && abs(mouse.x - f.midX) < f.width * 0.25
-        }
-        if sinceKey < 0.4 || (nearLogin && min(sinceMove, sinceClick) < 0.4) || (!overControls && sinceClick < 0.4) {
-            openUntil = Date(timeIntervalSinceNow: 8)
-        }
-        let open = openUntil > .now
-        if open != state.isLoginOpen {
-            state.isLoginOpen = open
-            windows.values.forEach { $0.setLoginOpen(open) }
         }
     }
 }
@@ -179,11 +159,13 @@ final class LockWindow {
     let panel: NSPanel
     let backdrop = BackdropView(frame: .zero)
     private let root = NSView()
-    private let holder = NSView()
+    private let holder: FadingView
+    private let isPreview: Bool
     private let clock: NSView
     private let controls: NSView
     private let model: AppModel
     private var subject: SubjectView?
+    private var subjectHolder: FadingView?
     private var subjectURL: URL?
     private let pixels: CGSize
 
@@ -205,12 +187,13 @@ final class LockWindow {
         panel = window
         pixels = screen.pixelSize
         self.model = model
+        isPreview = state.isPreview
+        holder = FadingView(frame: .zero, fades: !state.isPreview)
 
         let id = screen.uuid
         clock = ClickThroughHost(rootView: LockClockLayer().environment(model).environment(state))
         controls = ClickThroughHost(rootView: LockControlsLayer(screenID: id, close: onCancel).environment(model).environment(state))
         root.wantsLayer = true
-        holder.wantsLayer = true
         window.contentView = root
         for view in [holder, clock, controls] {
             view.frame = root.bounds
@@ -243,49 +226,48 @@ final class LockWindow {
         if subjectInFront, case .spatial(_, let file) = next { url = file }
         guard url != subjectURL else { return }
         subjectURL = url
-        subject?.removeFromSuperview()
+        subjectHolder?.removeFromSuperview()
+        subjectHolder = nil
         subject = nil
         if let url {
             let area = LockLayout.clockArea(root.bounds.size, model.preferences.values)
             let view = SubjectView(url: url, size: pixels, clock: area) { [weak self] hidden in
-                guard let self, let view = self.subject, self.subjectURL == url else { return }
+                guard let self, let view = self.subjectHolder, self.subjectURL == url else { return }
                 // Stepping in front is only nice while the time can still be read.
                 if hidden < 0.3 { self.root.addSubview(view, positioned: .above, relativeTo: self.clock) }
             }
-            view.frame = root.bounds
-            root.addSubview(view, positioned: .below, relativeTo: self.clock)
+            let holder = FadingView(frame: root.bounds, fades: !isPreview)
+            holder.autoresizingMask = [.width, .height]
+            view.frame = holder.bounds
+            holder.addSubview(view)
+            root.addSubview(holder, positioned: .below, relativeTo: self.clock)
             subject = view
+            subjectHolder = holder
         }
     }
+}
 
-    /// Opens a soft-edged gap over the system's login controls, which sit underneath.
-    func setLoginOpen(_ open: Bool) {
-        guard let layer = holder.layer else { return }
-        let closed: [NSNumber] = [0, 0.001, 0.002], opened: [NSNumber] = [0, 0.62, 1]
-        let mask = layer.mask as? CAGradientLayer ?? {
-            let mask = CAGradientLayer()
-            mask.type = .radial
-            mask.colors = [CGColor.clear, CGColor.clear, CGColor.black]
-            mask.locations = closed
-            mask.startPoint = CGPoint(x: 0.5, y: LockLayout.loginArea * 0.42)
-            let radius = min(420, holder.bounds.width * 0.32)
-            mask.endPoint = CGPoint(x: 0.5 + radius / max(1, holder.bounds.width), y: LockLayout.loginArea * 1.42)
-            mask.frame = layer.bounds
-            layer.mask = mask
-            return mask
-        }()
-        let animation = CABasicAnimation(keyPath: "locations")
-        animation.fromValue = mask.presentation()?.locations ?? mask.locations
-        animation.toValue = open ? opened : closed
-        animation.duration = 0.45
-        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+/// Lets go of the bottom of the screen, where macOS keeps the password field and the list of
+/// people. They sit underneath, so anything drawn there would hide them.
+private final class FadingView: NSView {
+    init(frame: NSRect, fades: Bool) {
+        super.init(frame: frame)
+        wantsLayer = true
+        guard fades else { return }
+        let mask = CAGradientLayer(), base = LockLayout.loginArea
+        mask.colors = [0, 0, 0.25, 0.75, 1].map { CGColor(gray: 0, alpha: $0) }
+        mask.locations = [0, base - 0.01, base + 0.04, base + 0.1, base + 0.15].map { NSNumber(value: Double($0)) }
+        mask.startPoint = CGPoint(x: 0.5, y: 0)
+        mask.endPoint = CGPoint(x: 0.5, y: 1)
+        layer?.mask = mask
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
         CATransaction.begin()
-        CATransaction.setCompletionBlock {
-            // A mask costs an extra pass per frame; drop it once it hides nothing.
-            if !open, mask.locations == closed { layer.mask = nil }
-        }
-        mask.locations = open ? opened : closed
-        mask.add(animation, forKey: "locations")
+        CATransaction.setDisableActions(true)
+        layer?.mask?.frame = bounds
         CATransaction.commit()
     }
 }

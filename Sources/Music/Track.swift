@@ -2,16 +2,25 @@ import AppKit
 
 enum Player: String, CaseIterable, Sendable {
     case spotify, music
+    /// Whatever else is making sound, such as a video in a browser.
+    case other
 
-    var bundleID: String { self == .spotify ? "com.spotify.client" : "com.apple.Music" }
-    var name: String { self == .spotify ? "Spotify" : "Apple Music" }
+    /// The ones that can be asked directly.
+    static let scriptable: [Player] = [.spotify, .music]
+
+    var bundleID: String {
+        switch self { case .spotify: "com.spotify.client"; case .music: "com.apple.Music"; case .other: "" }
+    }
+    var name: String {
+        switch self { case .spotify: "Spotify"; case .music: "Apple Music"; case .other: "Other apps" }
+    }
 
     /// Posted by the player whenever the track or its state changes.
     var notification: Notification.Name {
         Notification.Name(self == .spotify ? "com.spotify.client.PlaybackStateChanged" : "com.apple.Music.playerInfo")
     }
 
-    var isRunning: Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty }
+    var isRunning: Bool { self == .other || !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty }
     var appURL: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) }
 }
 
@@ -24,6 +33,20 @@ struct Track: Equatable, Sendable {
     var player: Player
     /// Spotify hands out a link; Music hands out the image itself.
     var artworkURL: URL?
+    /// The app it plays in, when that isn't Spotify or Music.
+    var otherApp: String?
+
+    var appID: String { otherApp ?? player.bundleID }
+}
+
+/// One app with something loaded, playing or paused.
+struct PlayerSession: Equatable, Identifiable, Sendable {
+    var track: Track
+    var clock: PlaybackClock
+    /// Nil where the player has no such thing.
+    var isShuffling: Bool?
+    var isFavorite: Bool?
+    var id: String { track.appID }
 }
 
 /// Decides whether a catalogue result is the same recording as the one playing.

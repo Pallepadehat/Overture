@@ -181,3 +181,63 @@ final class BarTests: XCTestCase {
         XCTAssertEqual(Letterbox.bars(in: [frame(0, 0), frame(0.3, 0.05)]).y, 0)
     }
 }
+
+final class SessionTests: XCTestCase {
+    private func session(_ id: String, playing: Bool) -> PlayerSession {
+        PlayerSession(track: Track(id: id, title: id, artist: "", album: "", duration: 0, player: .other, otherApp: id), clock: PlaybackClock(position: 0, timestamp: .now, isPlaying: playing))
+    }
+
+    @MainActor func testThePlayingAppLeadsUnlessAnotherWasPicked() {
+        let all = [session("a", playing: false), session("b", playing: true), session("c", playing: true)]
+        XCTAssertEqual(NowPlaying.ordered(all, chosen: nil, showing: "a").map(\.id), ["b", "c", "a"])
+        XCTAssertEqual(NowPlaying.ordered(all, chosen: nil, showing: "c").map(\.id), ["c", "b", "a"])
+        XCTAssertEqual(NowPlaying.ordered(all, chosen: "a", showing: "b").map(\.id), ["a", "b", "c"])
+    }
+
+    func testReadsWhatOtherAppsPlay() {
+        let s = SystemPlayer.session(from: Data(#"{"app":"app.zen","playing":true,"title":"Clip","artist":null,"duration":120,"elapsed":5,"at":1000}"#.utf8))
+        XCTAssertEqual(s?.track.appID, "app.zen")
+        XCTAssertEqual(s?.clock.position(at: Date(timeIntervalSince1970: 1010)), 15)
+        XCTAssertNil(SystemPlayer.session(from: Data("{}".utf8)))
+    }
+
+    func testSearchTextCannotEscapeIntoTheScript() {
+        XCTAssertEqual(PlayerBridge.quoted(#"a" & quit & "\"#), #""a\" & quit & \"\\""#)
+    }
+}
+
+final class PlaceTests: XCTestCase {
+    func testFindsTheDockOnAnyEdge() {
+        let f = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        XCTAssertEqual(DockGeometry.edge(frame: f, visible: CGRect(x: 0, y: 67, width: 1512, height: 882)).0, .bottom)
+        XCTAssertEqual(DockGeometry.edge(frame: f, visible: CGRect(x: 60, y: 0, width: 1452, height: 949)).0, .left)
+        XCTAssertEqual(DockGeometry.edge(frame: f, visible: CGRect(x: 0, y: 0, width: 1452, height: 949)).0, .right)
+        XCTAssertEqual(DockGeometry.edge(frame: f, visible: CGRect(x: 0, y: 4, width: 1512, height: 945)).0, .bottom)
+    }
+}
+
+final class LevelTests: XCTestCase {
+    func testLoudSoundReadsHighAndSilenceReadsNothing() {
+        let levels = SoundLevels()
+        var sums = [Float](repeating: 0.05 * 512, count: SoundLevels.count)
+        levels.publish(&sums, frames: 512)
+        XCTAssertGreaterThan(levels.read(isPlaying: true)[0], 0.8)
+        sums = [Float](repeating: 0, count: SoundLevels.count)
+        levels.publish(&sums, frames: 512)
+        XCTAssertEqual(levels.read(isPlaying: true)[0], 0)
+        XCTAssertEqual(levels.read(isPlaying: false)[3], 0)
+    }
+
+    func testResizesArtworkAddresses() {
+        XCTAssertEqual(URL(string: "https://x.test/a/100x100bb.jpg")!.resized(600).absoluteString, "https://x.test/a/600x600bb.jpg")
+    }
+}
+
+final class CatalogPlayerTests: XCTestCase {
+    func testKnowsThePageRowDespiteDifferentWriting() {
+        XCTAssertTrue(CatalogPlayer.isSame("Levitating (feat. DaBaby)", "Levitating"))
+        XCTAssertTrue(CatalogPlayer.isSame("Save Your Tears (Remix)", "Save Your Tears (Remix)"))
+        XCTAssertFalse(CatalogPlayer.isSame("3.24", "Levitating"))
+        XCTAssertFalse(CatalogPlayer.isSame("", "Levitating"))
+    }
+}

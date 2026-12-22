@@ -4,6 +4,15 @@ enum ArtworkTint {
     /// Averages the cover with vivid, bright pixels counting most, then lightens the result
     /// until it reads as tinted glass. Grey covers stay neutral.
     static func color(of image: CGImage) -> NSColor? {
+        strongest(of: image).map { NSColor(hue: $0.hueComponent, saturation: min($0.saturationComponent * 0.55, 0.48), brightness: 0.96, alpha: 1) }
+    }
+
+    /// The cover's colour at full strength, for light rather than glass.
+    static func glow(of image: CGImage) -> NSColor? {
+        strongest(of: image).map { NSColor(hue: $0.hueComponent, saturation: min($0.saturationComponent * 1.05, 0.82), brightness: 0.98, alpha: 1) }
+    }
+
+    private static func strongest(of image: CGImage) -> NSColor? {
         let side = 24
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
@@ -21,7 +30,6 @@ enum ArtworkTint {
             weight += w
         }
         let c = sum / weight
-        let color = NSColor(srgbRed: c.x, green: c.y, blue: c.z, alpha: 1)
-        return NSColor(hue: color.hueComponent, saturation: min(color.saturationComponent * 0.55, 0.48), brightness: 0.96, alpha: 1)
+        return NSColor(srgbRed: c.x, green: c.y, blue: c.z, alpha: 1)
     }
 }

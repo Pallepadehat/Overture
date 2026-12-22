@@ -35,6 +35,13 @@ struct EqualizerFilter {
         return Coefficients(b0: Float(b0 / a0), b1: Float(b1 / a0), b2: Float(b2 / a0), a1: Float(a1 / a0), a2: Float(a2 / a0))
     }
 
+    /// Passes a band an octave or so wide, for measuring rather than listening.
+    static func bandpass(_ frequency: Double, sampleRate: Double) -> Coefficients {
+        let w = 2 * .pi * min(frequency, sampleRate * 0.45) / sampleRate, alpha = sin(w) / 2
+        let a0 = 1 + alpha
+        return Coefficients(b0: Float(alpha / a0), b1: 0, b2: Float(-alpha / a0), a1: Float(-2 * cos(w) / a0), a2: Float((1 - alpha) / a0))
+    }
+
     static func chain(gains: [Double], sampleRate: Double) -> [Coefficients] {
         zip(bands, gains).map { coefficients($0.shape, frequency: $0.frequency, gain: $1, sampleRate: sampleRate) }
     }
@@ -50,16 +57,25 @@ private final class EqualizerCore: @unchecked Sendable {
     private let c = UnsafeMutablePointer<EqualizerFilter.Coefficients>.allocate(capacity: 5)
     private let z = UnsafeMutablePointer<SIMD2<Float>>.allocate(capacity: 10)
     private var level: Float = 1, target: Float = 1, version = -1
+    /// False while only listening: the player keeps its own sound and we add none.
+    private let isAudible: Bool
+    private let meters = UnsafeMutablePointer<EqualizerFilter.Coefficients>.allocate(capacity: SoundLevels.count)
+    private let meterState = UnsafeMutablePointer<SIMD2<Float>>.allocate(capacity: SoundLevels.count)
+    private let sums = UnsafeMutablePointer<Float>.allocate(capacity: SoundLevels.count)
     /// Written by the callback, read by the watchdog. A stale read is harmless.
     nonisolated(unsafe) var framesHeard = 0
     nonisolated(unsafe) var framesRun = 0
 
-    init(gains: [Double], sampleRate: Double) {
+    init(gains: [Double], sampleRate: Double, isAudible: Bool) {
+        self.isAudible = isAudible
+        meterState.initialize(repeating: .zero, count: SoundLevels.count)
+        sums.initialize(repeating: 0, count: SoundLevels.count)
+        for (i, f) in SoundLevels.frequencies.enumerated() { (meters + i).initialize(to: EqualizerFilter.bandpass(f, sampleRate: sampleRate)) }
         shared = OSAllocatedUnfairLock(initialState: Shared(coefficients: EqualizerFilter.chain(gains: gains, sampleRate: sampleRate), level: EqualizerFilter.headroom(gains)))
         c.initialize(repeating: .init(), count: 5)
         z.initialize(repeating: .zero, count: 10)
     }
-    deinit { c.deallocate(); z.deallocate() }
+    deinit { c.deallocate(); z.deallocate(); meters.deallocate(); meterState.deallocate(); sums.deallocate() }
 
     func set(gains: [Double], sampleRate: Double) {
         let chain = EqualizerFilter.chain(gains: gains, sampleRate: sampleRate), headroom = EqualizerFilter.headroom(gains)
@@ -85,9 +101,18 @@ private final class EqualizerCore: @unchecked Sendable {
         let inChannels = Int(source.mNumberChannels), outChannels = Int(first.mNumberChannels)
         let frames = min(Int(source.mDataByteSize) / (4 * inChannels), Int(first.mDataByteSize) / (4 * outChannels))
         var heard = false
+        for i in 0..<SoundLevels.count { sums[i] = 0 }
         for frame in 0..<frames {
             let l = samples[frame * inChannels], r = inChannels > 1 ? samples[frame * inChannels + 1] : l
             if l != 0 || r != 0 { heard = true }
+            let mono = (l + r) * 0.5
+            for i in 0..<SoundLevels.count {
+                let k = meters[i], y = k.b0 * mono + meterState[i].x
+                meterState[i].x = meterState[i].y - k.a1 * y
+                meterState[i].y = k.b2 * mono - k.a2 * y
+                sums[i] += y * y
+            }
+            guard isAudible else { continue }
             level += (target - level) * 0.002
             var x = SIMD2(l, r) * level
             for i in 0..<5 {
@@ -106,6 +131,7 @@ private final class EqualizerCore: @unchecked Sendable {
                 right[frame] = x.y
             }
         }
+        if frames > 0 { SoundLevels.shared.publish(sums, frames: frames) }
         framesRun += frames
         if heard { framesHeard += frames }
     }
@@ -121,7 +147,8 @@ final class Equalizer {
     private(set) var state = State.off
 
     @ObservationIgnored private let preferences: Preferences
-    @ObservationIgnored private var player: Player?
+    @ObservationIgnored private var player: String?
+    @ObservationIgnored private var isAudible = false
     @ObservationIgnored private var isPlaying = false
     @ObservationIgnored private var tap = AudioObjectID(kAudioObjectUnknown)
     @ObservationIgnored private var device = AudioObjectID(kAudioObjectUnknown)
@@ -142,7 +169,7 @@ final class Equalizer {
     }
 
     /// Call when the setting, the player or its play state changes.
-    func update(player: Player?, isPlaying: Bool) {
+    func update(player: String?, isPlaying: Bool) {
         if player != self.player { stop() }
         self.player = player
         self.isPlaying = isPlaying
@@ -154,7 +181,10 @@ final class Equalizer {
 
     func update() {
         let values = preferences.values
-        guard values.equalizer else { stop(); state = .off; return }
+        // The glow only needs to listen. That stops while paused, so the recording indicator goes too.
+        guard values.equalizer || (values.reactive && values.mediaEnabled) else { stop(); state = .off; return }
+        if values.equalizer != isAudible { stop(); isAudible = values.equalizer }
+        if !isAudible, !isPlaying { stop(); if state == .running { state = .waiting }; return }
         core?.set(gains: values.equalizerGains, sampleRate: sampleRate)
         guard core == nil else { return }
         switch state { case .needsPermission, .failed: return; default: break }
@@ -162,7 +192,7 @@ final class Equalizer {
         start(player, gains: values.equalizerGains)
     }
 
-    private func start(_ player: Player, gains: [Double]) {
+    private func start(_ player: String, gains: [Double]) {
         processes = Self.processes(of: player)
         guard !processes.isEmpty else { state = .waiting; return }
         do {
@@ -172,7 +202,7 @@ final class Equalizer {
 
             let description = CATapDescription(stereoMixdownOfProcesses: processes)
             description.isPrivate = true
-            description.muteBehavior = .mutedWhenTapped
+            description.muteBehavior = isAudible ? .mutedWhenTapped : .unmuted
             description.name = "Overture Equalizer"
             try Self.check(AudioHardwareCreateProcessTap(description, &tap), "tap")
 
@@ -187,7 +217,7 @@ final class Equalizer {
                 kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]],
             ] as CFDictionary, &device), "device")
 
-            let core = EqualizerCore(gains: gains, sampleRate: sampleRate)
+            let core = EqualizerCore(gains: gains, sampleRate: sampleRate, isAudible: isAudible)
             try Self.check(AudioDeviceCreateIOProcIDWithBlock(&callback, device, queue, Self.makeCallback(core)), "callback")
             try Self.check(AudioDeviceStart(device, callback), "start")
             self.core = core
@@ -251,7 +281,7 @@ final class Equalizer {
     }
 
     /// The player and its helpers: Spotify plays from a helper process on some versions.
-    private static func processes(of player: Player) -> [AudioObjectID] {
+    private static func processes(of player: String) -> [AudioObjectID] {
         var address = address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
         let system = AudioObjectID(kAudioObjectSystemObject)
         guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return [] }
@@ -259,7 +289,9 @@ final class Equalizer {
         guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return [] }
         return ids.filter { id in
             guard let bundle: CFString = try? read(id, kAudioProcessPropertyBundleID, "" as CFString) else { return false }
-            return (bundle as String).hasPrefix(player.bundleID)
+            let name = bundle as String
+            // Safari's sound comes from a WebKit helper with a name of its own.
+            return !name.isEmpty && (name.hasPrefix(player) || (player == "com.apple.Safari" && name.hasPrefix("com.apple.WebKit")))
         }
     }
 }

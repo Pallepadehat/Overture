@@ -6,9 +6,11 @@ Live, spatial, 6K wallpapers for every display, and a lock screen built around y
 
 - **Wallpapers.** Ten scenes drawn by the GPU at each display's own resolution, plus your own photos (up to 8K) and videos. Photos with a clear subject are split into layers and become spatial. They shift with the pointer and with the angle of a MacBook's lid.
 - **Lock screen.** A clock cut from Liquid Glass, the song that is playing in Spotify or Apple Music, and weather, battery and accessories. Click the cover to grow it to the whole screen.
+- **Players.** A Dynamic Island on every display, a tab that grows out of the Dock, the song in the menu bar, and a floating player with large art, lyrics or a compact card. Several apps can play at once, and each gets its own controls.
+- **Search.** Finds songs in your library and all of Apple Music, and plays them. ⌃⌥M opens it from anywhere.
 - **Live background.** The song's music video, or the album's animated cover, or else the cover art.
 - **Lyrics.** They light up word by word, with real timings where LRCLIB has them.
-- **Equalizer.** Five bands, applied to the music player only.
+- **Sound.** Waveforms and a glow that follow the real sound, a five-band equalizer for the music player only, and a menu to switch output.
 - **Displays.** One wallpaper everywhere or one each. Displays can come and go at any time.
 
 ## Build
@@ -20,14 +22,15 @@ Live, spatial, 6K wallpapers for every display, and a lock screen built around y
 Needs macOS 26 and Xcode 26 or later. Set your own `DEVELOPMENT_TEAM` in `project.yml`.
 A stable signature matters: macOS ties the Automation and audio permissions to it.
 
-Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--then-art` and `--import <file>`.
+Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--then-art`, `--as-locked` and `--import <file>`. For the players: `--demo`, `--floating art|compact`, `--lyrics`, `--queue`, `--search <text>`, `--island`, `--dock`, `--dock-search`, `--menu` and `--find`. With any of these, settings are not saved.
 
 ## How it is put together
 
 | Folder | What is in it |
 | --- | --- |
 | `Sources/Wallpaper` | Scenes (Metal), image, video and spatial surfaces, desktop windows, power handling |
-| `Sources/Music` | Players over AppleScript, lyrics, catalogue lookups, equalizer |
+| `Sources/Music` | Players over AppleScript, other apps, search, lyrics, sound levels, equalizer |
+| `Sources/Player` | The island, Dock, menu bar and floating players, and what they share |
 | `Sources/Lock` | The lock screen's windows and views |
 | `Sources/Settings` | The settings window |
 
@@ -36,3 +39,6 @@ Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--t
 - Drawing on the lock screen uses private WindowServer calls, because macOS has no public way. They are looked up at runtime, so if an update removes them the normal lock screen appears. It also means the app can't go on the Mac App Store.
 - Apple's public search only offers 30-second video clips. For whole videos, put `Artist - Title.mp4` files in `~/Movies/Overture`.
 - The animated covers are read from Apple Music's web page, which has no official API and may change.
+- On the lock screen the bottom 22% is left clear, because macOS draws the profile picture and password field underneath.
+- Music has no command to play a song that isn't in the library. Overture opens the song's page in the background and presses its play button, which needs the Accessibility permission. Spotify has no equivalent, so there a search opens in Spotify.
+- What other apps play is read with a private framework, through a small `osascript` helper.

@@ -2,14 +2,13 @@ import AppKit
 import SwiftUI
 
 @main
-struct OvertureApp: App {
-    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-
-    var body: some Scene {
-        MenuBarExtra("Overture", systemImage: "circle.lefthalf.filled.inverse") {
-            MenuPanel(openSettings: delegate.showSettings).environment(delegate.model)
-        }
-        .menuBarExtraStyle(.window)
+@MainActor
+enum Overture {
+    static func main() {
+        let app = NSApplication.shared, delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
     }
 }
 
@@ -21,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !Self.isTesting else { return }
+        NSApp.mainMenu = Self.menu()
+        model.showSettings = { [weak self] in self?.settings.show($0) }
         model.start()
         let defaults = UserDefaults.standard
         if !defaults.bool(forKey: "hasLaunched") {
@@ -28,26 +29,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settings.show()
         }
         #if DEBUG
-        // Lets a build be checked from the command line: --settings media, --preview [--art].
-        let arguments = CommandLine.arguments
-        if arguments.contains("--art") { model.preferences.values.lockExpanded = true }
-        if arguments.contains("--no-art") { model.preferences.values.lockExpanded = false }
-        if let i = arguments.firstIndex(of: "--settings") {
-            settings.show(arguments.dropFirst(i + 1).first.flatMap(SettingsSection.init(rawValue:)))
-        }
-        if arguments.contains("--preview") { model.lock.togglePreview() }
-        if let i = arguments.firstIndex(of: "--import"), i + 1 < arguments.count {
-            model.importFiles([URL(filePath: arguments[i + 1])], for: nil)
-        }
-        if arguments.contains("--then-art") {
-            Task { try? await Task.sleep(for: .seconds(5)); model.preferences.values.lockExpanded = true }
-        }
+        runArguments()
         #endif
     }
 
-    /// Opening the app again, from Finder or Spotlight, brings up its window.
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { showSettings(); return true }
-    func applicationWillTerminate(_ notification: Notification) { if !Self.isTesting { model.stop() } }
+    /// Text fields only get copy, paste and undo from a menu, even one that is rarely seen.
+    private static func menu() -> NSMenu {
+        func submenu(_ title: String, _ items: [(String, Selector, String)]) -> NSMenuItem {
+            let menu = NSMenu(title: title), item = NSMenuItem()
+            for (name, action, key) in items { menu.addItem(withTitle: name, action: action, keyEquivalent: key) }
+            item.submenu = menu
+            return item
+        }
+        let main = NSMenu()
+        main.addItem(submenu("Overture", [("Hide Overture", #selector(NSApplication.hide(_:)), "h"), ("Quit Overture", #selector(NSApplication.terminate(_:)), "q")]))
+        main.addItem(submenu("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("Cut", #selector(NSText.cut(_:)), "x"),
+                                      ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")]))
+        main.addItem(submenu("Window", [("Close", #selector(NSWindow.performClose(_:)), "w"), ("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")]))
+        return main
+    }
 
-    func showSettings() { settings.show() }
+    #if DEBUG
+    /// Lets a build be checked from the command line. See the README.
+    private func runArguments() {
+        let arguments = CommandLine.arguments
+        func value(_ name: String) -> String? { arguments.firstIndex(of: name).flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil } }
+        if arguments.contains("--demo") { model.nowPlaying.startDemo() }
+        if arguments.contains("--art") { model.preferences.values.lockExpanded = true }
+        if arguments.contains("--no-art") { model.preferences.values.lockExpanded = false }
+        if let name = value("--settings") { settings.show(SettingsSection(rawValue: name)) }
+        if let style = value("--floating").flatMap(FloatingStyle.init(rawValue:)) {
+            model.preferences.values.floatingStyle = style
+            model.preferences.values.floatingPlayer = true
+        }
+        if arguments.contains("--menu") { Task { try? await Task.sleep(for: .seconds(1)); model.players.toggleMenu() } }
+        if arguments.contains("--find") {
+            Task {
+                model.players.search()
+                try? await Task.sleep(for: .seconds(1.5))
+                print("typing goes to:", NSApp.keyWindow.map { "\(type(of: $0)) \(type(of: $0.firstResponder!))" } ?? "another app")
+                fflush(stdout)
+            }
+        }
+        if arguments.contains("--play-first") {
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                if let hit = model.search.results.first(where: { if case .catalog = $0 { true } else { false } }) { model.search.open(hit) }
+            }
+        }
+        if arguments.contains("--as-locked") { model.lock.presentAsLocked() }
+        if arguments.contains("--preview") { model.lock.togglePreview() }
+        if let file = value("--import") { model.importFiles([URL(filePath: file)], for: nil) }
+        if arguments.contains("--then-art") { Task { try? await Task.sleep(for: .seconds(5)); model.preferences.values.lockExpanded = true } }
+    }
+    #endif
+
+    /// Opening the app again, from Finder or Spotlight, brings up its window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { settings.show(); return true }
+    func applicationWillTerminate(_ notification: Notification) { if !Self.isTesting { model.stop() } }
 }
