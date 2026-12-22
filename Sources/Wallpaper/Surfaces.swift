@@ -1,0 +1,411 @@
+import AppKit
+import AVFoundation
+import CoreImage
+import QuartzCore
+
+/// One kind of picture, filling a screen.
+@MainActor
+class Surface: NSView {
+    var onReady: (() -> Void)?
+    var isSpatial: Bool { false }
+    /// Whether it may use power to move right now.
+    var isActive = false
+    var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    var pixels: CGSize { CGSize(width: bounds.width * scale, height: bounds.height * scale) }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        autoresizingMask = [.width, .height]
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func begin() {}
+    func end() {}
+    func setParallax(_ offset: SIMD2<Float>) {}
+
+    static func still(_ layer: CALayer = CALayer()) -> CALayer {
+        layer.contentsGravity = .resizeAspectFill
+        layer.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull(), "transform": NSNull()]
+        layer.masksToBounds = true
+        return layer
+    }
+}
+
+/// Decoded once, at the screen's own resolution. After that it costs nothing.
+final class ImageSurface: Surface {
+    private let url: URL
+    private let softened: Bool
+    private var loadedFor = CGSize.zero
+    private var task: Task<Void, Never>?
+
+    init(url: URL, softened: Bool = false) {
+        self.url = url
+        self.softened = softened
+        super.init(frame: .zero)
+        layer = Self.still()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func begin() { load() }
+    override func end() { task?.cancel() }
+    override func layout() { super.layout(); if loadedFor != .zero { load() } }
+
+    private func load() {
+        let size = pixels
+        guard size.width > 0, size != loadedFor else { return }
+        loadedFor = size
+        task?.cancel()
+        task = Task { [url, softened] in
+            let image = await Task.detached(priority: .userInitiated) {
+                softened ? Self.soften(url, size: size) : ImageLoader.load(url, covering: size)
+            }.value
+            guard !Task.isCancelled else { return }
+            layer?.contents = image
+            onReady?()
+            onReady = nil
+        }
+    }
+
+    /// Album art is square and small next to a display, so enlarge it once with a light blur
+    /// instead of paying for a blur on every frame.
+    private nonisolated static func soften(_ url: URL, size: CGSize) -> CGImage? {
+        let work = CGSize(width: size.width / 2, height: size.height / 2)
+        guard let source = ImageLoader.load(url, covering: work) else { return nil }
+        var image = CIImage(cgImage: source)
+        let fill = max(work.width / image.extent.width, work.height / image.extent.height) * 1.02
+        image = image.samplingLinear().transformed(by: .init(scaleX: fill, y: fill))
+        let frame = CGRect(x: image.extent.midX - work.width / 2, y: image.extent.midY - work.height / 2, width: work.width, height: work.height).integral
+        let soft = image.clampedToExtent().applyingGaussianBlur(sigma: work.width * 0.0045)
+            .applyingFilter("CIColorControls", parameters: ["inputSaturation": 1.06, "inputBrightness": -0.05])
+            .applyingFilter("CIExposureAdjust", parameters: ["inputEV": -0.55])
+            .cropped(to: frame)
+        return CIContext(options: [.cacheIntermediates: false]).createCGImage(soft, from: frame, format: .RGBA8, colorSpace: source.colorSpace ?? SceneRenderer.colorSpace)
+    }
+}
+
+/// Background and subject on separate layers that shift against each other.
+final class SpatialSurface: Surface {
+    private let backgroundURL: URL, subjectURL: URL
+    private let back = Surface.still(), front = Surface.still()
+    private let showsSubject: Bool
+    private var loadedFor = CGSize.zero
+    private var task: Task<Void, Never>?
+    override var isSpatial: Bool { true }
+
+    init(background: URL, subject: URL, showsSubject: Bool = true) {
+        backgroundURL = background
+        subjectURL = subject
+        self.showsSubject = showsSubject
+        super.init(frame: .zero)
+        layer?.masksToBounds = true
+        layer?.addSublayer(back)
+        if showsSubject { layer?.addSublayer(front) }
+        setParallax(.zero)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func begin() { load() }
+    override func end() { task?.cancel() }
+    override func layout() {
+        super.layout()
+        for layer in [back, front] {
+            layer.bounds = bounds
+            layer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
+        if loadedFor != .zero { load() }
+    }
+
+    private func load() {
+        let size = pixels
+        guard size.width > 0, size != loadedFor else { return }
+        loadedFor = size
+        needsLayout = true
+        task?.cancel()
+        task = Task { [backgroundURL, subjectURL, showsSubject] in
+            async let b = Task.detached(priority: .userInitiated) { ImageLoader.load(backgroundURL, covering: size) }.value
+            async let f = Task.detached(priority: .userInitiated) { showsSubject ? ImageLoader.load(subjectURL, covering: size) : nil }.value
+            let (backImage, frontImage) = await (b, f)
+            guard !Task.isCancelled else { return }
+            back.contents = backImage
+            front.contents = frontImage
+            onReady?()
+            onReady = nil
+        }
+    }
+
+    static func transforms(_ p: SIMD2<Float>, width: CGFloat) -> (back: CGAffineTransform, front: CGAffineTransform) {
+        let x = CGFloat(p.x) * width, y = CGFloat(p.y) * width
+        return (CGAffineTransform(translationX: x * 0.004, y: y * 0.004).scaledBy(x: 1.03, y: 1.03),
+                CGAffineTransform(translationX: -x * 0.010, y: -y * 0.010).scaledBy(x: 1.04, y: 1.04))
+    }
+
+    override func setParallax(_ offset: SIMD2<Float>) {
+        let t = Self.transforms(offset, width: bounds.width)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        back.setAffineTransform(t.back)
+        front.setAffineTransform(t.front)
+        CATransaction.commit()
+    }
+}
+
+/// Just the subject, for placing in front of the Lock Screen clock.
+final class SubjectView: NSView {
+    private let front = Surface.still()
+
+    init(url: URL, size: CGSize) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.addSublayer(front)
+        autoresizingMask = [.width, .height]
+        Task {
+            front.contents = await Task.detached(priority: .userInitiated) { ImageLoader.load(url, covering: size) }.value
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        front.bounds = bounds
+        front.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        setParallax(.zero)
+    }
+    func setParallax(_ offset: SIMD2<Float>) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        front.setAffineTransform(SpatialSurface.transforms(offset, width: bounds.width).front)
+        CATransaction.commit()
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// Decoded by the media engine and handed straight to the display; the CPU stays idle.
+final class VideoSurface: Surface {
+    private let url: URL
+    private let clock: PlaybackClock?
+    private let player: AVQueuePlayer
+    private var looper: AVPlayerLooper?
+    private var ready: NSKeyValueObservation?
+    private var ended: NSObjectProtocol?
+    private let video: AVPlayerLayer
+
+    /// With a clock the video follows the song; without one it loops.
+    init(url: URL, following clock: PlaybackClock? = nil) {
+        self.url = url
+        self.clock = clock
+        player = AVQueuePlayer()
+        player.isMuted = true
+        // Muted wallpaper must not keep the display awake.
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        player.allowsExternalPlayback = false
+        video = AVPlayerLayer(player: player)
+        super.init(frame: .zero)
+        video.videoGravity = .resizeAspectFill
+        layer = video
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isActive: Bool { didSet { isActive ? player.play() : player.pause() } }
+
+    override func begin() {
+        let item = AVPlayerItem(url: url)
+        if clock != nil {
+            player.insert(item, after: nil)
+            player.actionAtItemEnd = .pause
+        } else if url.pathExtension == "m3u8" {
+            // AVPlayerLooper does not support streams.
+            player.insert(item, after: nil)
+            player.actionAtItemEnd = .none
+            ended = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [player] _ in
+                player.seek(to: .zero)
+            }
+        } else {
+            looper = AVPlayerLooper(player: player, templateItem: item)
+        }
+        ready = video.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+            guard layer.isReadyForDisplay else { return }
+            Task { @MainActor in self?.onReady?(); self?.onReady = nil }
+        }
+        if let clock { follow(clock) }
+    }
+
+    override func end() {
+        player.pause()
+        looper?.disableLooping()
+        player.removeAllItems()
+        if let ended { NotificationCenter.default.removeObserver(ended) }
+    }
+
+    func follow(_ clock: PlaybackClock) {
+        guard self.clock != nil else { return }
+        let target = clock.position(at: .now)
+        if abs(player.currentTime().seconds - target) > 0.4 {
+            player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        isActive && clock.isPlaying ? player.play() : player.pause()
+    }
+}
+
+/// Drawn by the GPU. Paused, it holds one frame at full resolution.
+final class SceneSurface: Surface {
+    private let spec: SceneSpec
+    private let metal = CAMetalLayer()
+    private var link: CADisplayLink?
+    private var offset = SIMD2<Float>.zero
+    private var drawnSize = CGSize.zero
+    var smooth = false { didSet { if smooth != oldValue { restart() } } }
+    override var isSpatial: Bool { true }
+
+    /// Enough for a 4K panel. Larger displays scale up while moving; at rest they get every pixel.
+    private static let livePixelBudget: CGFloat = 8_300_000
+
+    init(spec: SceneSpec) {
+        self.spec = spec
+        super.init(frame: .zero)
+        metal.device = SceneRenderer.shared.device
+        metal.pixelFormat = SceneRenderer.format
+        metal.colorspace = SceneRenderer.colorSpace
+        metal.maximumDrawableCount = 2
+        metal.isOpaque = true
+        metal.contentsGravity = .resize
+        metal.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
+        layer = metal
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isActive: Bool { didSet { if isActive != oldValue { restart() } } }
+
+    override func begin() {
+        draw()
+        restart()
+        onReady?()
+        onReady = nil
+    }
+
+    override func end() { link?.invalidate(); link = nil }
+    override func layout() { super.layout(); if drawnSize != .zero, link == nil, bounds.size != drawnSize { draw() } }
+
+    private func restart() {
+        link?.invalidate()
+        link = nil
+        guard isActive, let screen = window?.screen ?? NSScreen.main else { draw(); return }
+        // From the screen rather than the view: a view's link stops above the lock screen.
+        let link = screen.displayLink(target: self, selector: #selector(tick))
+        let rate: Float = smooth ? 60 : 30
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func tick() { draw() }
+
+    private func draw() {
+        var size = pixels
+        guard size.width > 0 else { return }
+        if isActive { 
+            let shrink = min(1, sqrt(Self.livePixelBudget / (size.width * size.height)))
+            size = CGSize(width: (size.width * shrink).rounded(), height: (size.height * shrink).rounded())
+        }
+        if metal.drawableSize != size { metal.drawableSize = size }
+        drawnSize = bounds.size
+        SceneRenderer.shared.draw(spec, in: metal, parallax: offset)
+    }
+
+    override func setParallax(_ offset: SIMD2<Float>) {
+        self.offset = offset
+        if link == nil { draw() }
+    }
+}
+
+/// Shows one backdrop at a time and fades between them.
+@MainActor
+final class BackdropView: NSView {
+    private(set) var backdrop: Backdrop?
+    private var surface: Surface?
+    private var retiring: [Surface] = []
+    /// Lets the Lock Screen move its own copy of the subject in step.
+    var onParallax: ((SIMD2<Float>) -> Void)?
+    var fade: TimeInterval = 0.9
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = .black
+        autoresizingMask = [.width, .height]
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    var isActive = false { didSet { surface?.isActive = isActive } }
+    var smooth = false { didSet { (surface as? SceneSurface)?.smooth = smooth } }
+    var isSpatial = true { didSet { updateParallax() } }
+    /// Not visible at all: stop following the pointer too.
+    var isSuspended = false { didSet { updateParallax() } }
+
+    private func updateParallax() {
+        if isSpatial, !isSuspended, surface?.isSpatial == true { Parallax.shared.add(self) } else { Parallax.shared.remove(self) }
+    }
+
+    func setParallax(_ offset: SIMD2<Float>) {
+        surface?.setParallax(offset)
+        onParallax?(offset)
+    }
+
+    func follow(_ clock: PlaybackClock) { (surface as? VideoSurface)?.follow(clock) }
+
+    func show(_ next: Backdrop, clock: PlaybackClock = .stopped, separateSubject: Bool = false) {
+        guard next != backdrop else { return }
+        backdrop = next
+        let view: Surface = switch next {
+        case .scene(let spec): SceneSurface(spec: spec)
+        case .image(let url): ImageSurface(url: url)
+        case .artwork(let url): ImageSurface(url: url, softened: true)
+        case .spatial(let back, let subject): SpatialSurface(background: back, subject: subject, showsSubject: !separateSubject)
+        case .video(let url): VideoSurface(url: url)
+        case .followingVideo(let url): VideoSurface(url: url, following: clock)
+        }
+        let old = surface
+        surface = view
+        view.frame = bounds
+        view.alphaValue = old == nil ? 1 : 0
+        addSubview(view)
+        (view as? SceneSurface)?.smooth = smooth
+        view.onReady = { [weak self, weak view] in
+            guard let self, let view, view === self.surface else { return }
+            guard let old else { return }
+            self.crossfade(from: old, to: view)
+        }
+        if let old { retiring.append(old) }
+        view.begin()
+        view.isActive = isActive
+        updateParallax()
+    }
+
+    private func crossfade(from old: Surface, to new: Surface) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = fade
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            new.animator().alphaValue = 1
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // Anything older than the surface that just arrived is hidden behind it now.
+                for view in self.retiring where view !== self.surface {
+                    view.end()
+                    view.removeFromSuperview()
+                }
+                self.retiring.removeAll()
+            }
+        }
+    }
+
+    func clear() {
+        Parallax.shared.remove(self)
+        for view in retiring + [surface].compactMap(\.self) { view.end(); view.removeFromSuperview() }
+        retiring = []
+        surface = nil
+        backdrop = nil
+    }
+}
