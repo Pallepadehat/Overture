@@ -424,17 +424,40 @@ struct WeatherPane: View {
 }
 
 struct AboutPane: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
+        @Bindable var updater = model.updater
         Card {
-            Row(title: "Overture") { Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "").foregroundStyle(.white.opacity(0.6)) }
+            Row(title: "Overture \(updater.currentVersion)", detail: status) {
+                switch updater.check {
+                case .checking: ProgressView().controlSize(.small)
+                case .available: Button("Install…") { updater.install() }.buttonStyle(QuietButton())
+                default: Button("Check for updates") { updater.checkNow() }.buttonStyle(QuietButton()).disabled(!updater.canCheck)
+                }
+            }
+            Line()
+            ToggleRow(title: "Check for updates automatically", detail: "Once a day. A new version shows up in the menu bar panel.", isOn: $updater.checksAutomatically)
+            Line()
+            ToggleRow(title: "Install updates automatically", isOn: $updater.downloadsAutomatically).disabled(!updater.checksAutomatically)
         }
         Card {
             VStack(alignment: .leading, spacing: 8) {
             Text("What leaves your Mac").font(.system(size: 13, weight: .semibold))
-            Text("Song titles and artists go to LRCLIB for lyrics and to Apple for covers and videos. What you type in search goes to Apple too, unless you turn off Search all of Apple Music. The weather town goes to Open-Meteo. There are no accounts and no analytics. Turn off Lyrics, Music videos and Full-size artwork, and nothing about your music is sent.")
+            Text("Song titles and artists go to LRCLIB for lyrics and to Apple for covers and videos. What you type in search goes to Apple too, unless you turn off Search all of Apple Music. The weather town goes to Open-Meteo. Update checks read one file from GitHub. There are no accounts and no analytics. Turn off Lyrics, Music videos and Full-size artwork, and nothing about your music is sent.")
                 .font(.system(size: 12)).foregroundStyle(.white.opacity(0.65)).lineSpacing(2)
             }
             .padding(14)
+        }
+    }
+
+    private var status: String {
+        switch model.updater.check {
+        case .idle: model.updater.lastCheck.map { "Last checked \($0.formatted(.relative(presentation: .named)))" } ?? "Not checked yet"
+        case .checking: "Checking…"
+        case .upToDate: "This is the latest version."
+        case .available(let version): "Version \(version) is available."
+        case .failed(let message): message
         }
     }
 }

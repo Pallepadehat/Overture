@@ -39,7 +39,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .battery: "power charge"
         case .accessories: "airpods bluetooth mouse keyboard"
         case .weather: "temperature town city"
-        case .about: "privacy version"
+        case .about: "privacy version update updates sparkle"
         }
     }
 

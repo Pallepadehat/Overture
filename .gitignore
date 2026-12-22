@@ -2,3 +2,5 @@
 build/
 *.xcodeproj/
 DerivedData/
+# A backed-up Sparkle private key must never be committed
+*sparkle-key*.txt

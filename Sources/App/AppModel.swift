@@ -11,6 +11,7 @@ final class AppModel {
     let status: Status
     let search: MusicSearch
     let outputs = AudioOutputs()
+    let updater = Updater()
     @ObservationIgnored private(set) lazy var players = PlayersController(model: self)
     /// Set by the app delegate, which owns the window.
     @ObservationIgnored var showSettings: (SettingsSection?) -> Void = { _ in }
@@ -37,6 +38,7 @@ final class AppModel {
         players.start()
         nowPlaying.wantsMotion = wantsDesktopMotion
         scheduleShuffle()
+        updater.start()
         watch { [weak self] in
             guard let self else { return }
             // Read here so each of these triggers another pass when it changes.
