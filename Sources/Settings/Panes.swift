@@ -1,6 +1,5 @@
 import ServiceManagement
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct GeneralPane: View {
     @Environment(AppModel.self) private var model
@@ -38,103 +37,6 @@ struct GeneralPane: View {
             loginFailed = false
         } catch { loginFailed = true }
         opensAtLogin = SMAppService.mainApp.status == .enabled
-    }
-}
-
-struct WallpapersPane: View {
-    @Environment(AppModel.self) private var model
-    @State private var display: String?
-    @State private var isImporting = false
-    @State private var isTargeted = false
-    @State private var screens = NSScreen.screens
-
-    var body: some View {
-        @Bindable var p = model.preferences
-        let target = p.values.sameOnAllDisplays ? nil : (display ?? screens.first?.uuid)
-
-        if screens.count > 1 {
-            Card {
-                ToggleRow(title: "Same on every display", isOn: $p.values.sameOnAllDisplays)
-                if !p.values.sameOnAllDisplays {
-                    Line()
-                    HStack(spacing: 10) { ForEach(screens, id: \.uuid) { screenButton($0, selected: $0.uuid == target) } }.padding(14)
-                }
-            }
-        }
-        Card {
-            PickerRow(title: "Shuffle", options: ShuffleInterval.allCases, label: \.title, selection: $p.values.shuffle)
-        }
-        Card {
-            Row(title: "Add your own", detail: model.library.failure ?? "Photos up to 8K, and videos. Drop them here. Photos with a clear subject become spatial.") {
-                if model.library.importing > 0 { ProgressView().controlSize(.small) }
-                Button("Choose…") { isImporting = true }.buttonStyle(QuietButton())
-            }
-        }
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 14)], spacing: 16) {
-            ForEach(model.library.all) { wallpaper in
-                tile(wallpaper, selected: model.wallpaperID(for: target ?? screens.first?.uuid ?? "") == wallpaper.id) {
-                    model.setWallpaper(wallpaper.id, for: target)
-                }
-            }
-        }
-        .padding(.top, 4)
-        .overlay { if isTargeted { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.7), lineWidth: 2) } }
-        .dropDestination(for: URL.self) { urls, _ in model.importFiles(urls, for: target); return true } isTargeted: { isTargeted = $0 }
-        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.image, .movie], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { model.importFiles(urls, for: target) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in screens = NSScreen.screens }
-    }
-
-    private func screenButton(_ screen: NSScreen, selected: Bool) -> some View {
-        Button { display = screen.uuid } label: {
-            VStack(spacing: 6) {
-                WallpaperThumbnail(wallpaper: model.library.wallpaper(model.wallpaperID(for: screen.uuid)))
-                    .aspectRatio(screen.frame.width / screen.frame.height, contentMode: .fit)
-                    .frame(height: 62)
-                    .clipShape(.rect(cornerRadius: 6, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(selected ? 0.95 : 0.15), lineWidth: selected ? 2 : 1) }
-                Text(screen.localizedName).font(.system(size: 11, weight: .medium)).lineLimit(1)
-                Text("\(Int(screen.pixelSize.width)) × \(Int(screen.pixelSize.height))").font(.system(size: 10).monospacedDigit()).foregroundStyle(.white.opacity(0.5))
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func tile(_ wallpaper: Wallpaper, selected: Bool, choose: @escaping () -> Void) -> some View {
-        Button(action: choose) {
-            VStack(alignment: .leading, spacing: 7) {
-                WallpaperThumbnail(wallpaper: wallpaper)
-                    .aspectRatio(16 / 10, contentMode: .fit)
-                    .clipShape(.rect(cornerRadius: 11, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.white.opacity(selected ? 0.95 : 0.1), lineWidth: selected ? 2.5 : 1) }
-                HStack(alignment: .firstTextBaseline) {
-                    Text(wallpaper.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    Spacer(minLength: 6)
-                    Text(wallpaper.detail).font(.system(size: 10)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
-                }
-                .padding(.horizontal, 2)
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .contextMenu {
-            Button("Save 6K Still…") { export(wallpaper) }
-            if case .file(let file) = wallpaper.source { Button("Remove from Overture", role: .destructive) { model.delete(file) } }
-        }
-    }
-
-    private func export(_ wallpaper: Wallpaper) {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.heic, .png]
-        panel.nameFieldStringValue = wallpaper.name + ".heic"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task.detached {
-            guard let image = await WallpaperLibrary.still(wallpaper, size: CGSize(width: 6016, height: 3384)) else { return }
-            ImageLoader.write(image, to: url, type: url.pathExtension.lowercased() == "png" ? .png : .heic, quality: 0.95)
-        }
     }
 }
 

@@ -69,6 +69,10 @@ struct SettingsValues: Codable, Equatable {
     var spatial = true
     var spatialStrength = 0.6
     var shuffle = ShuffleInterval.off
+    /// Shuffles among the favorites, once there are at least two.
+    var shuffleFavorites = false
+    /// Newest first.
+    var favorites: [String] = []
     /// Off by default: macOS cannot hand back an Aerial once it has been replaced.
     var matchSystemWallpaper = false
 

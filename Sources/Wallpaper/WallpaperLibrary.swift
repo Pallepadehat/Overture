@@ -37,6 +37,15 @@ struct Wallpaper: Identifiable, Equatable {
         }
     }
 
+    var isScene: Bool { if case .scene = source { true } else { false } }
+
+    var searchText: String {
+        switch source {
+        case .scene(let s): "\(s.name) \(s.kind.collection.title) \(s.kind.keywords) live".lowercased()
+        case .file(let f): "\(f.name) yours \(f.isVideo ? "video live" : "photo") \(f.hasDepth ? "spatial" : "")".lowercased()
+        }
+    }
+
     var detail: String {
         switch source {
         case .scene: "Live · Spatial"
@@ -77,11 +86,25 @@ final class WallpaperLibrary {
     private(set) var importing = 0
     private(set) var failure: String?
 
-    @ObservationIgnored private var thumbnails: [String: NSImage] = [:]
+    /// Bounded, so browsing everything doesn't keep everything.
+    @ObservationIgnored private let thumbnails: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = 60_000_000
+        return cache
+    }()
+    static let scenes = SceneSpec.all.map { Wallpaper(source: .scene($0)) }
+    private static let scenesByID = Dictionary(uniqueKeysWithValues: scenes.map { ($0.id, $0) })
     private static let index = Folders.support.appending(path: "library.json")
 
     var all: [Wallpaper] {
-        imported.map { Wallpaper(source: .file($0)) } + SceneSpec.all.map { Wallpaper(source: .scene($0)) }
+        yours + Self.scenes
+    }
+    var yours: [Wallpaper] { imported.map { Wallpaper(source: .file($0)) } }
+
+    /// Wallpapers whose name, shelf or subject has every word of `text`.
+    func matching(_ text: String) -> [Wallpaper] {
+        let words = text.lowercased().split(separator: " ")
+        return all.filter { wallpaper in words.allSatisfy { wallpaper.searchText.contains($0) } }
     }
 
     init() {
@@ -91,7 +114,8 @@ final class WallpaperLibrary {
     }
 
     /// Falls back to the first scene, so a deleted wallpaper never leaves a black screen.
-    func wallpaper(_ id: String) -> Wallpaper { all.first { $0.id == id } ?? Wallpaper(source: .scene(SceneSpec.standard)) }
+    func wallpaper(_ id: String) -> Wallpaper { find(id) ?? Wallpaper(source: .scene(SceneSpec.standard)) }
+    func find(_ id: String) -> Wallpaper? { Self.scenesByID[id] ?? imported.first { $0.id == id }.map { Wallpaper(source: .file($0)) } }
 
     private func save() {
         do { try JSONEncoder().encode(imported).write(to: Self.index, options: .atomic) } catch { log.error("Saving library: \(error)") }
@@ -118,9 +142,9 @@ final class WallpaperLibrary {
 
     func remove(_ file: ImportedFile) {
         imported.removeAll { $0.id == file.id }
-        thumbnails[file.id] = nil
+        thumbnails.removeObject(forKey: file.id as NSString)
         save()
-        for url in [file.url, file.backgroundURL, file.subjectURL] { try? FileManager.default.removeItem(at: url) }
+        for url in [file.url, file.backgroundURL, file.subjectURL, Self.thumbnailURL(file)] { try? FileManager.default.removeItem(at: url) }
     }
 
     private nonisolated static func copy(_ url: URL) async -> ImportedFile? {
@@ -150,20 +174,31 @@ final class WallpaperLibrary {
     }
 
     func thumbnail(_ wallpaper: Wallpaper) async -> NSImage? {
-        if let cached = thumbnails[wallpaper.id] { return cached }
-        let size = CGSize(width: 640, height: 400)
-        let image: CGImage? = await Task.detached {
+        if let cached = cachedThumbnail(wallpaper) { return cached }
+        let size = CGSize(width: 520, height: 325)
+        let image: CGImage? = await Task.detached(priority: .userInitiated) {
             switch wallpaper.source {
             case .scene(let spec): return SceneRenderer.shared.image(spec, width: Int(size.width), height: Int(size.height))
-            case .file(let file) where file.isVideo: return await Self.frame(of: file.url, covering: size)
-            case .file(let file): return ImageLoader.load(file.url, covering: size)
+            case .file(let file):
+                // An 8K photo takes a while to decode, so its small copy is kept.
+                let kept = Self.thumbnailURL(file)
+                if let image = ImageLoader.load(kept, covering: size) { return image }
+                let image = file.isVideo ? await Self.frame(of: file.url, covering: size) : ImageLoader.load(file.url, covering: size)
+                if let image { ImageLoader.write(image, to: kept, quality: 0.85) }
+                return image
             }
         }.value
         guard let image else { return nil }
         let result = NSImage(cgImage: image, size: .zero)
-        thumbnails[wallpaper.id] = result
+        thumbnails.setObject(result, forKey: wallpaper.id as NSString, cost: image.bytesPerRow * image.height)
         return result
     }
+
+    func cachedThumbnail(_ wallpaper: Wallpaper) -> NSImage? { thumbnails.object(forKey: wallpaper.id as NSString) }
+    /// Nothing is showing them any more.
+    func releaseThumbnails() { thumbnails.removeAllObjects() }
+
+    private nonisolated static func thumbnailURL(_ file: ImportedFile) -> URL { Folders.library.appending(path: file.id + "-small.heic") }
 
     nonisolated static func frame(of url: URL, covering size: CGSize) async -> CGImage? {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))

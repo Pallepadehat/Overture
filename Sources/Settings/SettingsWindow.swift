@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, wallpapers, players, media, lock, clock, battery, accessories, weather, about
+    case general, players, media, lock, clock, battery, accessories, weather, about
     var id: Self { self }
 
     var title: String {
@@ -15,7 +15,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: "gearshape"
-        case .wallpapers: "photo.fill"
         case .players: "pip.fill"
         case .media: "play.fill"
         case .lock: "lock.fill"
@@ -31,7 +30,6 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var keywords: String {
         switch self {
         case .general: "login start motion live battery frame rate performance spatial parallax tilt"
-        case .wallpapers: "image video 6k import display monitor shuffle spatial"
         case .players: "island notch dock menu bar floating glow waveform search shortcut hotkey glass"
         case .media: "apple music browser equalizer eq music video artwork desktop"
         case .lock: "lyrics player art subject depth"
@@ -43,12 +41,12 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         }
     }
 
-    static let main: [SettingsSection] = [.general, .wallpapers, .players, .media, .lock]
+    static let main: [SettingsSection] = [.general, .players, .media, .lock]
     static let overlays: [SettingsSection] = [.clock, .weather, .battery, .accessories]
 }
 
 @MainActor @Observable
-final class SettingsNavigation { var section = SettingsSection.wallpapers }
+final class SettingsNavigation { var section = SettingsSection.general }
 
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
@@ -62,9 +60,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let section { navigation.section = section }
         let window = window ?? make()
         self.window = window
-        NSApp.setActivationPolicy(.regular)
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        AppWindows.present(window)
     }
 
     private func make() -> NSWindow {
@@ -96,11 +92,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         return window
     }
 
-    func windowWillClose(_ notification: Notification) { NSApp.setActivationPolicy(.accessory) }
+    func windowWillClose(_ notification: Notification) { AppWindows.closing(notification) }
 }
 
 struct SettingsView: View {
     @Environment(SettingsNavigation.self) private var navigation
+    @Environment(AppModel.self) private var model
     @State private var search = ""
 
     var body: some View {
@@ -132,13 +129,16 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.5))
-                TextField("Search", text: $search).textFieldStyle(.plain).onSubmit { if let first = matches(SettingsSection.allCases).first { navigation.section = first } }
+                TextField("Search", text: $search).textFieldStyle(.plain).onSubmit {
+                    if let first = matches(SettingsSection.allCases).first { navigation.section = first } else if showsLibrary { model.openLibrary() }
+                }
             }
             .padding(.horizontal, 10)
             .frame(height: 30)
             .background(.white.opacity(0.09), in: .rect(cornerRadius: 9, style: .continuous))
             .padding(.bottom, 10)
 
+            if showsLibrary { libraryButton }
             rows(SettingsSection.main)
             if !matches(SettingsSection.overlays).isEmpty {
                 Text("On the lock screen").font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.45))
@@ -151,6 +151,30 @@ struct SettingsView: View {
         .padding(.horizontal, 12)
         .padding(.top, 48)
         .padding(.bottom, 14)
+    }
+
+    private var showsLibrary: Bool {
+        let text = search.trimmingCharacters(in: .whitespaces).lowercased()
+        return text.isEmpty || "wallpaper library image photo video 6k import display monitor shuffle favorites".contains(text)
+    }
+
+    /// Wallpapers have a window of their own.
+    private var libraryButton: some View {
+        Button { model.openLibrary() } label: {
+            HStack(spacing: 10) {
+                WallpaperThumbnail(wallpaper: model.library.wallpaper(model.wallpaperID(for: NSScreen.main?.uuid ?? "")))
+                    .frame(width: 42, height: 27).clipShape(.rect(cornerRadius: 6, style: .continuous))
+                Text("Wallpapers").font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.forward").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.45))
+            }
+            .padding(6).padding(.trailing, 4)
+            .background(.white.opacity(0.08), in: .rect(cornerRadius: 10, style: .continuous))
+            .contentShape(.rect)
+        }
+        .buttonStyle(PressStyle())
+        .padding(.bottom, 8)
+        .help("Open the wallpaper library")
     }
 
     private func matches(_ sections: [SettingsSection]) -> [SettingsSection] {
@@ -183,7 +207,6 @@ struct SettingsView: View {
     @ViewBuilder private var pane: some View {
         switch navigation.section {
         case .general: GeneralPane()
-        case .wallpapers: WallpapersPane()
         case .players: PlayersPane()
         case .media: MediaPane()
         case .lock: LockPane()
