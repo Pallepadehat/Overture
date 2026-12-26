@@ -61,7 +61,6 @@ private struct MenuBarItem: View {
                 .contentShape(.rect).onTapGesture(perform: toggle)
                 Button { playing.playPause() } label: { Image(systemName: playing.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 12)).frame(width: 16, height: 20).contentShape(.rect) }
                     .buttonStyle(PressStyle()).accessibilityLabel(playing.isPlaying ? "Pause" : "Play")
-                Waveform(isPlaying: playing.isPlaying, color: .labelColor).frame(width: 15, height: 13).contentShape(.rect).onTapGesture(perform: toggle)
             } else {
                 Image(systemName: "circle.lefthalf.filled.inverse").font(.system(size: 14)).frame(width: 18, height: 20).contentShape(.rect).onTapGesture(perform: toggle)
             }
