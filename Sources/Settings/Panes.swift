@@ -200,24 +200,10 @@ struct MediaPane: View {
         @Bindable var p = model.preferences
         Card { ToggleRow(title: "Media player", isOn: $p.values.mediaEnabled) }
         if p.values.mediaEnabled {
-            Card {
-                Text("Source").font(.system(size: 13, weight: .semibold)).padding([.horizontal, .top], 14)
-                HStack(spacing: 0) {
-                    source(.auto, "Auto") { Image(systemName: "person.2.wave.2.fill").font(.system(size: 21)) }
-                    source(.spotify, "Spotify") { appIcon(.spotify) }
-                    source(.music, "Music") { appIcon(.music) }
-                }
-                .padding(.vertical, 10)
-                .glassEffect(.clear.tint(.black.opacity(0.25)), in: .rect(cornerRadius: 16, style: .continuous))
-                .padding(14)
-            }
-            Note("Auto shows whichever app is playing. Pick Spotify or Music to only ever show that app.")
-            if p.values.source == .auto {
-                Card { ToggleRow(title: "Other apps too", detail: "Videos and music in browsers and elsewhere. Controlling them needs Accessibility, which macOS asks for the first time.", isOn: $p.values.otherApps) }
-            }
-            ForEach(Player.scriptable.filter { model.nowPlaying.access[$0] == .denied }, id: \.self) { player in
+            Card { ToggleRow(title: "Other apps too", detail: "Videos and music in browsers and elsewhere, not only Apple Music. Controlling them needs Accessibility, which macOS asks for the first time.", isOn: $p.values.otherApps) }
+            if model.nowPlaying.access == .denied {
                 Card {
-                    Row(title: "\(player.name) is blocked", detail: "Allow Overture under Automation in Privacy & Security, then come back.") {
+                    Row(title: "Apple Music is blocked", detail: "Allow Overture under Automation in Privacy & Security, then come back.") {
                         Button("Open Settings") { openPrivacy("Automation") }.buttonStyle(QuietButton())
                     }
                 }
@@ -262,29 +248,6 @@ struct MediaPane: View {
         case .waiting: "Starts with your next song."
         case .running: "On for \(model.nowPlaying.track?.player.name ?? "your player")."
         case .failed(let reason): "Couldn’t start (\(reason)). Your music plays normally."
-        }
-    }
-
-    private func source(_ value: PlayerSource, _ name: String, @ViewBuilder icon: () -> some View) -> some View {
-        let selected = model.preferences.values.source == value
-        return Button { model.preferences.values.source = value } label: {
-            VStack(spacing: 8) {
-                Text(name).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(selected ? 1 : 0.6))
-                icon().frame(width: 34, height: 34).opacity(selected ? 1 : 0.7)
-                Circle().fill(.white.opacity(selected ? 1 : 0)).frame(width: 4, height: 4)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    @ViewBuilder private func appIcon(_ player: Player) -> some View {
-        if let url = player.appURL {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
-        } else {
-            Image(systemName: "arrow.down.app").font(.system(size: 21)).foregroundStyle(.white.opacity(0.6)).help("\(player.name) isn’t installed")
         }
     }
 

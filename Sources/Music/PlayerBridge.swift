@@ -3,7 +3,7 @@ import CoreServices
 
 enum AutomationAccess: Sendable { case unknown, granted, denied }
 
-/// Talks to Spotify and Music over AppleScript, off the main thread so a busy player
+/// Talks to Music over AppleScript, off the main thread so a busy player
 /// can never stall the wallpaper. Callers check the player is running first, because
 /// `tell application` would otherwise launch it.
 final class PlayerBridge: @unchecked Sendable {
@@ -30,15 +30,8 @@ final class PlayerBridge: @unchecked Sendable {
             case .next: "next track"
             case .previous: "previous track"
             case .seek(let time): "set player position to \(Int(max(0, time)))"
-            case .shuffle, .favorite: ""
-            }
-        }
-
-        func source(for player: Player) -> String {
-            switch self {
-            case .shuffle(let on): "set \(player == .spotify ? "shuffling" : "shuffle enabled") to \(on)"
+            case .shuffle(let on): "set shuffle enabled to \(on)"
             case .favorite(let on): "set favorited of current track to \(on)"
-            default: source
             }
         }
     }
@@ -65,9 +58,9 @@ final class PlayerBridge: @unchecked Sendable {
         return result
     }
 
-    func access(to player: Player, ask: Bool) async -> AutomationAccess {
+    func access(ask: Bool) async -> AutomationAccess {
         (try? await perform {
-            let target = NSAppleEventDescriptor(bundleIdentifier: player.bundleID)
+            let target = NSAppleEventDescriptor(bundleIdentifier: Player.music.bundleID)
             switch Int(AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, ask)) {
             case Int(noErr): return .granted
             case errAEEventNotPermitted: return .denied
@@ -76,20 +69,21 @@ final class PlayerBridge: @unchecked Sendable {
         }) ?? .unknown
     }
 
-    func snapshot(of player: Player) async throws -> Snapshot {
+    func snapshot() async throws -> Snapshot {
         try await perform { [self] in
-            let extra = player == .spotify ? "id of t, artwork url of t, shuffling" : "persistent ID of t, shuffle enabled, fav"
             let r = try run("""
-                tell application id "\(player.bundleID)"
+                tell application id "com.apple.Music"
                     if player state is stopped then return {"stopped"}
                     set t to current track
-                    \(player == .music ? "set fav to false\ntry\nset fav to favorited of t\nend try" : "")
-                    return {player state as text, player position, name of t, artist of t, album of t, duration of t, \(extra)}
+                    set fav to false
+                    try
+                        set fav to favorited of t
+                    end try
+                    return {player state as text, player position, name of t, artist of t, album of t, duration of t, persistent ID of t, shuffle enabled, fav}
                 end tell
                 """)
             let taken = Date.now
             guard r.numberOfItems >= 7, let state = r.atIndex(1)?.stringValue else { return Snapshot() }
-            let duration = r.atIndex(6)?.doubleValue ?? 0
             let title = r.atIndex(3)?.stringValue ?? ""
             guard !title.isEmpty else { return Snapshot() }
             return Snapshot(
@@ -98,16 +92,14 @@ final class PlayerBridge: @unchecked Sendable {
                     title: title,
                     artist: r.atIndex(4)?.stringValue ?? "",
                     album: r.atIndex(5)?.stringValue ?? "",
-                    // Spotify counts in milliseconds, Music in seconds.
-                    duration: player == .spotify ? duration / 1000 : duration,
-                    player: player,
-                    artworkURL: player == .spotify ? r.atIndex(8)?.stringValue.flatMap(URL.init(string:)) : nil
+                    duration: r.atIndex(6)?.doubleValue ?? 0,
+                    player: .music
                 ),
                 position: r.atIndex(2)?.doubleValue ?? 0,
                 isPlaying: state == "playing",
                 takenAt: taken,
-                isShuffling: r.atIndex(player == .spotify ? 9 : 8)?.booleanValue,
-                isFavorite: player == .music ? r.atIndex(9)?.booleanValue : nil
+                isShuffling: r.atIndex(8)?.booleanValue,
+                isFavorite: r.atIndex(9)?.booleanValue
             )
         }
     }
@@ -124,11 +116,11 @@ final class PlayerBridge: @unchecked Sendable {
         }
     }
 
-    func send(_ command: Command, to player: Player) async {
+    func send(_ command: Command) async {
         _ = try? await perform { [self] in
             var reuse = true
             if case .seek = command { reuse = false }
-            _ = try run("tell application id \"\(player.bundleID)\" to \(command.source(for: player))", reuse: reuse)
+            _ = try run("tell application id \"com.apple.Music\" to \(command.source)", reuse: reuse)
         }
     }
 

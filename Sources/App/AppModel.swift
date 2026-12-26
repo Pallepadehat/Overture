@@ -119,9 +119,9 @@ final class AppModel {
         lock.updateWallpaper()
         lock.update()
         players.update()
-        if old.source != new.source || old.mediaEnabled != new.mediaEnabled || old.otherApps != new.otherApps { nowPlaying.updateSystemPlayer() }
+        if old.mediaEnabled != new.mediaEnabled || old.otherApps != new.otherApps { nowPlaying.updateSystemPlayer() }
         nowPlaying.wantsMotion = wantsDesktopMotion || (lock.isShowing && new.lockExpanded)
-        if old.source != new.source || old.mediaEnabled != new.mediaEnabled { nowPlaying.refresh() }
+        if old.mediaEnabled != new.mediaEnabled { nowPlaying.refresh() }
         if old.onlineArtwork != new.onlineArtwork || old.musicVideos != new.musicVideos || (new.lyrics && nowPlaying.lyrics == .none) {
             nowPlaying.reloadDetails()
         }

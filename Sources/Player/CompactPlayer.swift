@@ -157,8 +157,8 @@ struct SearchResults: View {
                     LazyVStack(spacing: 0) {
                         ForEach(search.results) { result in
                             SongRow(image: search.images[result.id], title: result.title, detail: result.detail,
-                                    symbol: search.playsHere(result) ? "play.fill" : "arrow.up.forward", isCurrent: isCurrent(result),
-                                    isStarting: search.starting == result.id, hint: search.playsHere(result) ? "Play" : "Open in Spotify") { search.open(result) }
+                                    symbol: "play.fill", isCurrent: isCurrent(result),
+                                    isStarting: search.starting == result.id, hint: "Play") { search.open(result) }
                                 .onAppear { search.loadImage(for: result) }
                         }
                     }

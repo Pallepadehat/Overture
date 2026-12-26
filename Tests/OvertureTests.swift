@@ -62,7 +62,7 @@ final class LyricsTests: XCTestCase {
 
 final class MatchTests: XCTestCase {
     private func same(_ title: String, _ artist: String, _ playing: (String, String)) -> Bool {
-        TrackMatch.matches(title: title, artist: artist, Track(id: "", title: playing.0, artist: playing.1, album: "", duration: 0, player: .spotify))
+        TrackMatch.matches(title: title, artist: artist, Track(id: "", title: playing.0, artist: playing.1, album: "", duration: 0, player: .music))
     }
 
     func testAcceptsTheSameSong() {
@@ -126,6 +126,21 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(values.wallpaper, "silk.oil")
         XCTAssertEqual(values.clockSize, 1.2)
         XCTAssertEqual(values.lyrics, SettingsValues().lyrics)
+    }
+
+    /// One value this version doesn't know must not take the rest with it.
+    func testAnUnknownValueOnlyLosesItself() throws {
+        let values = try XCTUnwrap(Preferences.decode(Data(#"{"glass":"frosted","wallpaper":"silk.oil","clockSize":1.2}"#.utf8)))
+        XCTAssertEqual(values.glass, SettingsValues().glass)
+        XCTAssertEqual(values.wallpaper, "silk.oil")
+        XCTAssertEqual(values.clockSize, 1.2)
+    }
+
+    func testTheOldSourceBecomesOtherApps() throws {
+        func otherApps(_ source: String) throws -> Bool { try XCTUnwrap(Preferences.decode(Data(#"{"source":"\#(source)","otherApps":true}"#.utf8))).otherApps }
+        XCTAssertTrue(try otherApps("auto"))
+        XCTAssertTrue(try otherApps("spotify"))
+        XCTAssertFalse(try otherApps("music"))
     }
 }
 

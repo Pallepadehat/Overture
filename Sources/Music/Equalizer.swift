@@ -280,7 +280,7 @@ final class Equalizer {
         return value
     }
 
-    /// The player and its helpers: Spotify plays from a helper process on some versions.
+    /// The player and its helpers, since some apps play from another process.
     private static func processes(of player: String) -> [AudioObjectID] {
         var address = address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
         let system = AudioObjectID(kAudioObjectSystemObject)

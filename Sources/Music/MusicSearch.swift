@@ -40,7 +40,7 @@ final class MusicSearch {
         self.preferences = preferences
     }
 
-    private var canUseLibrary: Bool { Player.music.isRunning && nowPlaying.access[.music] == .granted }
+    private var canUseLibrary: Bool { Player.music.isRunning && nowPlaying.access == .granted }
 
     private func search() {
         task?.cancel()
@@ -79,20 +79,8 @@ final class MusicSearch {
         switch result {
         case .library(let item): run { await self.nowPlaying.bridge.play(item, inQueue: false) }
         case .playlist(let list): run { await self.nowPlaying.bridge.play(list) }
-        case .catalog(let hit): usesSpotify ? openInSpotify(hit) : play(hit)
+        case .catalog(let hit): play(hit)
         }
-    }
-
-    /// Spotify only takes songs by its own IDs, which need a developer account to look up.
-    private var usesSpotify: Bool {
-        let source = preferences.values.source
-        return Player.spotify.appURL != nil && (source == .spotify || (source == .auto && nowPlaying.track?.player == .spotify))
-    }
-    func playsHere(_ result: Result) -> Bool { if case .catalog = result { !usesSpotify } else { true } }
-
-    private func openInSpotify(_ hit: CatalogClient.Hit) {
-        let query = "\(hit.title) \(hit.artist)".addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        if let url = URL(string: "spotify:search:" + query) { NSWorkspace.shared.open(url) }
     }
 
     private func play(_ hit: CatalogClient.Hit) {
@@ -126,7 +114,7 @@ final class MusicSearch {
     func loadQueue() async {
         guard nowPlaying.track?.player == .music else {
             queue = []
-            queueMessage = nowPlaying.track == nil ? "Nothing is playing." : "\(nowPlaying.track?.player == .spotify ? "Spotify" : "This app") doesn’t share its queue."
+            queueMessage = nowPlaying.track == nil ? "Nothing is playing." : "This app doesn’t share its queue."
             return
         }
         let track = nowPlaying.track

@@ -27,7 +27,8 @@ final class NowPlaying {
     private(set) var artworkFile: URL?
     private(set) var motion: Motion?
     private(set) var lyrics = LyricsState.none
-    private(set) var access: [Player: AutomationAccess] = [:]
+    /// Whether macOS lets Overture talk to Music. Unknown until it has been asked.
+    private(set) var access = AutomationAccess.unknown
     var lyricsOffset: TimeInterval = 0
 
     var isPlaying: Bool { track != nil && clock.isPlaying }
@@ -52,7 +53,8 @@ final class NowPlaying {
     @ObservationIgnored private let system = SystemPlayer()
     @ObservationIgnored private var chosen: String?
     @ObservationIgnored private var coverKeys: [String: String] = [:]
-    @ObservationIgnored private var scripted: [PlayerSession] = []
+    @ObservationIgnored private var fromMusic: PlayerSession?
+    @ObservationIgnored private var hasAsked = false
     @ObservationIgnored private let preferences: Preferences
     @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var poll: Timer?
@@ -68,7 +70,7 @@ final class NowPlaying {
 
     func start() {
         guard observers.isEmpty else { return }
-        for player in Player.scriptable { observe(DistributedNotificationCenter.default(), player.notification) }
+        observe(DistributedNotificationCenter.default(), Player.musicChanged)
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didTerminateApplicationNotification)
         system.onChange = { [weak self] in self?.arrange() }
         updateSystemPlayer()
@@ -94,7 +96,7 @@ final class NowPlaying {
 
     func updateSystemPlayer() {
         let v = preferences.values
-        v.mediaEnabled && v.otherApps && v.source == .auto ? system.start() : system.stop()
+        v.mediaEnabled && v.otherApps ? system.start() : system.stop()
     }
 
     func stop() { system.stop() }
@@ -142,19 +144,13 @@ final class NowPlaying {
         guard session.track.player != .other else { MediaKeys.send(command); return }
         guard session.track.player.isRunning else { return }
         Task {
-            await bridge.send(command, to: session.track.player)
+            await bridge.send(command)
             try? await Task.sleep(for: .milliseconds(150))
             refresh()
         }
     }
 
     // MARK: State
-
-    func requestAccess(to player: Player) async {
-        guard player.isRunning else { return }
-        access[player] = await bridge.access(to: player, ask: true)
-        refresh()
-    }
 
     func refresh() {
         guard !isDemo else { return }
@@ -168,38 +164,33 @@ final class NowPlaying {
     }
 
     private func readPlayers() async {
-        guard preferences.values.mediaEnabled else { scripted = []; return arrange() }
-        let candidates: [Player] = switch preferences.values.source {
-        case .auto: Player.scriptable
-        case .spotify: [.spotify]
-        case .music: [.music]
+        defer { arrange() }
+        fromMusic = nil
+        guard preferences.values.mediaEnabled, Player.music.isRunning else { return }
+        if access != .granted {
+            let ask = !hasAsked
+            hasAsked = true
+            access = await bridge.access(ask: ask)
         }
-        var found: [PlayerSession] = []
-        for player in candidates where player.isRunning {
-            if access[player] != .granted { access[player] = await bridge.access(to: player, ask: access[player] == nil) }
-            guard access[player] == .granted else { continue }
-            do {
-                let s = try await bridge.snapshot(of: player)
-                if let track = s.track {
-                    found.append(PlayerSession(track: track, clock: PlaybackClock(position: s.position, timestamp: s.takenAt, isPlaying: s.isPlaying),
-                                               isShuffling: s.isShuffling, isFavorite: s.isFavorite))
-                }
-            } catch PlayerBridge.Failure.notPermitted {
-                access[player] = .denied
-            } catch {
-                log.debug("\(player.name, privacy: .public) did not answer: \(String(describing: error), privacy: .public)")
-            }
+        guard access == .granted else { return }
+        do {
+            let s = try await bridge.snapshot()
+            guard let track = s.track else { return }
+            fromMusic = PlayerSession(track: track, clock: PlaybackClock(position: s.position, timestamp: s.takenAt, isPlaying: s.isPlaying),
+                                      isShuffling: s.isShuffling, isFavorite: s.isFavorite)
+        } catch PlayerBridge.Failure.notPermitted {
+            access = .denied
+        } catch {
+            log.debug("Music did not answer: \(String(describing: error), privacy: .public)")
         }
-        scripted = found
-        arrange()
     }
 
     private func arrange() {
         // A check that began before the demo must not end it.
         guard !isDemo else { return }
-        var all = scripted
-        // Spotify and Music answer for themselves, with more detail.
-        if let other = system.session, preferences.values.mediaEnabled, !Player.scriptable.contains(where: { $0.bundleID == other.id }) { all.append(other) }
+        var all = [fromMusic].compactMap(\.self)
+        // Music answers for itself, with more detail.
+        if let other = system.session, preferences.values.mediaEnabled, other.id != Player.music.bundleID { all.append(other) }
         show(all)
     }
 
@@ -336,7 +327,7 @@ final class NowPlaying {
         let playing = PlaybackClock(position: position, timestamp: .now, isPlaying: true)
         show([
             PlayerSession(track: Track(id: "demo", title: title, artist: artist, album: "", duration: duration, player: .music), clock: playing, isShuffling: false, isFavorite: true),
-            PlayerSession(track: Track(id: "demo2", title: "Die With A Smile", artist: "Lady Gaga, Bruno Mars", album: "", duration: 251, player: .spotify),
+            PlayerSession(track: Track(id: "demo2", title: "Die With A Smile", artist: "Lady Gaga, Bruno Mars", album: "", duration: 251, player: .other, otherApp: "com.apple.Safari"),
                           clock: PlaybackClock(position: 60, timestamp: .now, isPlaying: false), isShuffling: true),
         ])
     }

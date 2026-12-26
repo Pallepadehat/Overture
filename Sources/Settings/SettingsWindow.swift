@@ -33,7 +33,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "login start motion live battery frame rate performance spatial parallax tilt"
         case .wallpapers: "image video 6k import display monitor shuffle spatial"
         case .players: "island notch dock menu bar floating glow waveform search shortcut hotkey glass"
-        case .media: "spotify apple music source equalizer eq music video artwork desktop"
+        case .media: "apple music browser equalizer eq music video artwork desktop"
         case .lock: "lyrics player art subject depth"
         case .clock: "time font stretch size glass"
         case .battery: "power charge"

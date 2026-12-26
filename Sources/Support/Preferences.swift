@@ -13,8 +13,6 @@ enum MotionPolicy: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum PlayerSource: String, Codable, CaseIterable { case auto, spotify, music }
-
 enum ShuffleInterval: Int, Codable, CaseIterable, Identifiable {
     case off = 0, quarterHour = 900, hour = 3600, day = 86400
     var id: Self { self }
@@ -76,7 +74,6 @@ struct SettingsValues: Codable, Equatable {
 
     // Media
     var mediaEnabled = true
-    var source = PlayerSource.auto
     var onlineArtwork = true
     var musicVideos = true
     var artOnDesktop = false
@@ -144,11 +141,16 @@ final class Preferences {
 
     /// Overlays stored values on the defaults, so adding a setting never resets the others.
     nonisolated static func decode(_ data: Data) -> SettingsValues? {
-        guard let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard var stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let base = try? JSONEncoder().encode(SettingsValues()),
-              let defaults = try? JSONSerialization.jsonObject(with: base) as? [String: Any],
-              let merged = try? JSONSerialization.data(withJSONObject: defaults.merging(stored) { $1 })
+              let defaults = try? JSONSerialization.jsonObject(with: base) as? [String: Any]
         else { return nil }
-        return try? JSONDecoder().decode(SettingsValues.self, from: merged)
+        // 0.1 had a choice of source. "Only Music" is now simply not following other apps.
+        if let source = stored.removeValue(forKey: "source") as? String { stored["otherApps"] = source == "music" ? false : source == "spotify" ? true : stored["otherApps"] }
+        func values(_ changes: [String: Any]) -> SettingsValues? {
+            (try? JSONSerialization.data(withJSONObject: defaults.merging(changes) { $1 })).flatMap { try? JSONDecoder().decode(SettingsValues.self, from: $0) }
+        }
+        // A value from another version, such as a choice that no longer exists, only loses itself.
+        return values(stored) ?? values(stored.filter { values([$0.key: $0.value]) != nil })
     }
 }
