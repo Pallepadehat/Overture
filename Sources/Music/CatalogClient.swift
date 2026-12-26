@@ -56,6 +56,8 @@ struct CatalogClient {
 
     struct Hit: Identifiable, Equatable, Sendable {
         var id: String { page.absoluteString }
+        var song: Int
+        var album: Int?
         var title: String
         var artist: String
         var artworkURL: URL?
@@ -64,37 +66,50 @@ struct CatalogClient {
 
     /// Songs in the whole Apple Music catalogue.
     func songs(matching text: String, limit: Int = 12) async throws -> [Hit] {
-        struct Reply: Decodable { struct Song: Decodable { var trackName: String?; var artistName: String?; var artworkUrl100: URL?; var trackViewUrl: URL? }; var results: [Song] }
-        let reply = try await Web.json(Reply.self, "https://itunes.apple.com/search", [
+        let reply = try await Web.json(Listing.self, "https://itunes.apple.com/search", [
             "term": text, "media": "music", "entity": "song", "limit": String(limit), "country": Locale.current.region?.identifier ?? "US",
         ])
-        return reply.results.compactMap { song in
-            guard let title = song.trackName, let page = song.trackViewUrl else { return nil }
-            return Hit(title: title, artist: song.artistName ?? "", artworkURL: song.artworkUrl100?.resized(160), page: page)
+        return reply.results.compactMap(\.hit)
+    }
+
+    private struct Listing: Decodable {
+        struct Song: Decodable {
+            var trackId: Int?, trackName: String?, artistName: String?, collectionName: String?, collectionId: Int?, artworkUrl100: URL?, trackViewUrl: URL?
+            var hit: Hit? {
+                guard let trackId, let trackName, let trackViewUrl else { return nil }
+                return Hit(song: trackId, album: collectionId, title: trackName, artist: artistName ?? "", artworkURL: artworkUrl100?.resized(160), page: trackViewUrl)
+            }
         }
+        var results: [Song]
+    }
+
+    /// What follows a song on its album.
+    func rest(after hit: Hit) async throws -> [Hit] {
+        guard let album = hit.album else { return [] }
+        let songs = try await songs(onAlbum: album)
+        guard let index = songs.firstIndex(where: { $0.song == hit.song }) else { return [] }
+        return Array(songs[(index + 1)...].prefix(30))
+    }
+
+    private func songs(onAlbum id: Int) async throws -> [Hit] {
+        try await Web.json(Listing.self, "https://itunes.apple.com/lookup", ["id": String(id), "entity": "song", "limit": "200", "country": Self.region]).results.compactMap(\.hit)
     }
 
     /// The songs after this one on its album, which is what plays next when it was started from there.
     func rest(ofAlbumWith track: Track) async throws -> [Hit] {
-        struct Song: Decodable { var trackName: String?; var artistName: String?; var collectionName: String?; var collectionId: Int?; var artworkUrl100: URL?; var trackViewUrl: URL? }
-        struct Reply: Decodable { var results: [Song] }
-        let country = Locale.current.region?.identifier ?? "US"
-        func isThis(_ song: Song) -> Bool { TrackMatch.matches(title: song.trackName ?? "", artist: song.artistName ?? "", track) }
+        func isThis(_ hit: Hit) -> Bool { hit.song == track.store?.song || TrackMatch.matches(title: hit.title, artist: hit.artist, track) }
         var album = track.store?.album
         if album == nil {
-            let found = try await Web.json(Reply.self, "https://itunes.apple.com/search", [
-                "term": "\(track.artist) \(track.title) \(track.album)", "media": "music", "entity": "song", "limit": "20", "country": country,
+            let found = try await Web.json(Listing.self, "https://itunes.apple.com/search", [
+                "term": "\(track.artist) \(track.title) \(track.album)", "media": "music", "entity": "song", "limit": "20", "country": Self.region,
             ]).results
             let name = TrackMatch.normalized(track.album)
-            album = found.first { isThis($0) && TrackMatch.normalized($0.collectionName ?? "") == name }?.collectionId
+            album = found.first { $0.hit.map(isThis) == true && TrackMatch.normalized($0.collectionName ?? "") == name }?.collectionId
         }
         guard let id = album else { return [] }
-        let songs = try await Web.json(Reply.self, "https://itunes.apple.com/lookup", ["id": String(id), "entity": "song", "limit": "200", "country": country]).results.filter { $0.trackName != nil }
+        let songs = try await songs(onAlbum: id)
         guard let index = songs.firstIndex(where: isThis) else { return [] }
-        return songs[(index + 1)...].prefix(30).compactMap { song in
-            guard let title = song.trackName, let page = song.trackViewUrl else { return nil }
-            return Hit(title: title, artist: song.artistName ?? "", artworkURL: song.artworkUrl100?.resized(160), page: page)
-        }
+        return Array(songs[(index + 1)...].prefix(30))
     }
 
     private func search(_ track: Track, media: String, country: String) async throws -> [Item] {

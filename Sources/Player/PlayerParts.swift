@@ -93,30 +93,28 @@ struct ShuffleButton: View {
     }
 }
 
-/// The song and who made it. Click for its page in Apple Music, right-click for more.
+/// The song and who made it. Right-click for what else can be done with it.
 struct SongTitle: View {
     let track: Track
     var size: CGFloat = 15.5
-    @Environment(AppModel.self) private var model
-    @State private var isHovered = false
+    /// False where a menu around it already offers the same.
+    var hasMenu = true
 
     var body: some View {
-        let isMusic = track.appID == Player.music.bundleID
-        Button { model.nowPlaying.showInMusic() } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(track.title).font(.system(size: size, weight: .semibold)).underline(isHovered && isMusic, color: .white.opacity(0.5))
-                    if track.store?.isExplicit == true { Image(systemName: "e.square.fill").font(.system(size: size * 0.72)).foregroundStyle(.white.opacity(0.5)).accessibilityLabel("Explicit") }
-                }
-                Text(track.artist).font(.system(size: size * 0.84, weight: .medium)).foregroundStyle(.white.opacity(0.62))
+        if hasMenu { names.contextMenu { SongMenu(track: track) } } else { names }
+    }
+
+    private var names: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Text(track.title).font(.system(size: size, weight: .semibold))
+                if track.store?.isExplicit == true { Image(systemName: "e.square.fill").font(.system(size: size * 0.72)).foregroundStyle(.white.opacity(0.5)).accessibilityLabel("Explicit") }
             }
-            .lineLimit(1)
-            .contentShape(.rect)
+            Text(track.artist).font(.system(size: size * 0.84, weight: .medium)).foregroundStyle(.white.opacity(0.62))
         }
-        .buttonStyle(.plain).disabled(!isMusic)
-        .onHover { isHovered = $0 }
-        .help(isMusic ? "Show in Apple Music" : track.title)
-        .contextMenu { SongMenu(track: track) }
+        .lineLimit(1)
+        .contentShape(.rect)
+        .help(track.title)
     }
 }
 

@@ -276,12 +276,14 @@ final class LevelTests: XCTestCase {
     }
 }
 
-final class CatalogPlayerTests: XCTestCase {
-    func testKnowsThePageRowDespiteDifferentWriting() {
-        XCTAssertTrue(CatalogPlayer.isSame("Levitating (feat. DaBaby)", "Levitating"))
-        XCTAssertTrue(CatalogPlayer.isSame("Save Your Tears (Remix)", "Save Your Tears (Remix)"))
-        XCTAssertFalse(CatalogPlayer.isSame("3.24", "Levitating"))
-        XCTAssertFalse(CatalogPlayer.isSame("", "Levitating"))
+final class FloatingPlaceTests: XCTestCase {
+    private let area = CGRect(x: 0, y: 0, width: 1000, height: 800)
+
+    func testStaysInsideTheDisplay() {
+        // Growing at the right edge moves it left rather than off the display.
+        XCTAssertEqual(FloatingPlace.clamped(CGPoint(x: 700, y: 780), width: 400, in: area), CGPoint(x: 592, y: 780))
+        XCTAssertEqual(FloatingPlace.clamped(CGPoint(x: 100, y: 500), width: 400, in: area), CGPoint(x: 100, y: 500))
+        XCTAssertEqual(FloatingPlace.clamped(CGPoint(x: -50, y: 900), width: 300, in: area), CGPoint(x: 8, y: 792))
     }
 }
 
