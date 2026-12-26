@@ -57,6 +57,8 @@ final class NowPlaying {
     @ObservationIgnored private var coverKeys: [String: String] = [:]
     @ObservationIgnored private var fromMusic: PlayerSession?
     @ObservationIgnored private var hasAsked = false
+    /// How often in a row Music had nothing to say.
+    @ObservationIgnored private var unanswered = 0
     @ObservationIgnored private let preferences: Preferences
     @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var poll: Timer?
@@ -200,13 +202,19 @@ final class NowPlaying {
         guard access == .granted else { return }
         do {
             let s = try await bridge.snapshot()
+            unanswered = 0
             guard let track = s.track else { return }
             answer = PlayerSession(track: track, clock: PlaybackClock(position: s.position, timestamp: s.takenAt, isPlaying: s.isPlaying),
                                       isShuffling: s.isShuffling, isFavorite: s.isFavorite, repeats: s.repeats)
         } catch PlayerBridge.Failure.notPermitted {
             access = .denied
         } catch {
+            // Between two songs there is no current one for a moment. Keep showing the last, and ask again.
             log.debug("Music did not answer: \(String(describing: error), privacy: .public)")
+            unanswered += 1
+            guard unanswered <= 5 else { return }
+            answer = fromMusic
+            Task { try? await Task.sleep(for: .milliseconds(400)); refresh() }
         }
     }
 
@@ -218,7 +226,7 @@ final class NowPlaying {
             if other.id == Player.music.bundleID {
                 // Music answers for itself, and macOS fills in what it leaves out. Without permission
                 // to ask Music, macOS's word is enough to show the song and use the media keys.
-                if let own = fromMusic { all = [Self.merge(own, other)] } else if access == .denied { all.append(other) }
+                if let own = fromMusic { all = [Self.merge(own, other)] } else if access == .denied || (unanswered > 5 && other.clock.isPlaying) { all.append(other) }
             } else if preferences.values.otherApps { all.append(other) }
         }
         show(all)

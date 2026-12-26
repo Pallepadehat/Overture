@@ -12,7 +12,10 @@ final class MenuBarController {
     init(model: AppModel) {
         self.model = model
         guard let button = item.button else { return }
-        let host = NSHostingView(rootView: MenuBarItem { [weak self] in self?.toggle() } onWidth: { [weak self] in self?.item.length = $0 }.environment(model))
+        let host = NSHostingView(rootView: MenuBarItem { [weak self] in self?.toggle() } onWidth: { [weak self] width in
+            // Not right away: this is heard in the middle of layout, and the item lays itself out again.
+            Task { @MainActor in self?.item.length = width }
+        }.environment(model))
         host.sizingOptions = []
         host.frame = button.bounds
         host.autoresizingMask = [.width, .height]
