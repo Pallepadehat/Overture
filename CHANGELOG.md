@@ -1,13 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-26
 
 ### Added
 
 - **Wallpaper library.** 78 live scenes in five collections, in a window of their own, with favorites, search and a preview that moves.
 - **Setup.** Overture asks what you want before it turns anything on. Run it again under General in Settings.
 - **Apple Music.** Any song plays in the background, without Music's window ever opening, and needs no Accessibility permission. Play Next adds one to the queue. Right-click a title for the artist or a link.
-
 - **Floating player.** Drag its corner to resize it. Right-click it for style, size, a corner to sit in, locking it in place and keeping it on top.
 
 ### Changed
