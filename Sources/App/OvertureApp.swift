@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
     private lazy var settings = SettingsWindowController(model: model)
     private lazy var library = LibraryWindowController(model: model)
+    private lazy var setup = SetupWindowController(model: model)
     private static var isTesting: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -24,12 +25,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = Self.menu()
         model.showSettings = { [weak self] in self?.settings.show($0) }
         model.openLibrary = { [weak self] in self?.library.show() }
+        model.openSetup = { [weak self] in self?.setup.show() }
+        var needsSetup = !model.preferences.isTemporary && !UserDefaults.standard.bool(forKey: "hasLaunched")
+        #if DEBUG
+        if CommandLine.arguments.contains("--setup") { needsSetup = true; model.preferences.startOver() }
+        #endif
+        if needsSetup, !model.preferences.hasSaved { model.preferences.startOver() }
         model.start()
-        let defaults = UserDefaults.standard
-        if !defaults.bool(forKey: "hasLaunched") {
-            defaults.set(true, forKey: "hasLaunched")
-            settings.show()
-        }
+        if needsSetup { setup.show() }
         #if DEBUG
         runArguments()
         #endif
@@ -91,6 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
 
     /// Opening the app again, from Finder or Spotlight, brings up its window.
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { library.show(); return true }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if UserDefaults.standard.bool(forKey: "hasLaunched") || model.preferences.isTemporary { library.show() } else { setup.show() }
+        return true
+    }
     func applicationWillTerminate(_ notification: Notification) { if !Self.isTesting { model.stop() } }
 }

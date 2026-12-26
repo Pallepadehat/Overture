@@ -232,6 +232,18 @@ final class SessionTests: XCTestCase {
         XCTAssertNil(NowPlaying.merge(next, system).track.artworkURL, "the song before must not lend its cover")
     }
 
+    /// A new Mac must not be changed, or asked for permission, before setup.
+    func testNothingIsOnBeforeSetup() {
+        var v = SettingsValues.beforeSetup
+        XCTAssertTrue(v.features.isEmpty)
+        XCTAssertFalse(v.mediaEnabled || v.desktopEnabled || v.lockEnabled || v.reactive || v.matchSystemWallpaper)
+        v.features = [.desktop]
+        XCTAssertFalse(v.mediaEnabled, "a wallpaper has no need to talk to Music")
+        v.features = [.island, .lock]
+        XCTAssertTrue(v.mediaEnabled && v.island && v.lockEnabled)
+        XCTAssertEqual(v.features, [.island, .lock])
+    }
+
     func testSearchTextCannotEscapeIntoTheScript() {
         XCTAssertEqual(PlayerBridge.quoted(#"a" & quit & "\"#), #""a\" & quit & \"\\""#)
     }

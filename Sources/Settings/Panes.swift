@@ -3,13 +3,11 @@ import SwiftUI
 
 struct GeneralPane: View {
     @Environment(AppModel.self) private var model
-    @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var loginFailed = false
 
     var body: some View {
         @Bindable var p = model.preferences
         Card {
-            ToggleRow(title: "Open at login", detail: loginFailed ? "macOS didn’t allow this. Move Overture to Applications and try again." : nil, isOn: Binding(get: { opensAtLogin }, set: setLogin))
+            LoginRow()
             Line()
             ToggleRow(title: "Show on the desktop", detail: "Turn off to use Overture for the lock screen only.", isOn: $p.values.desktopEnabled)
         }
@@ -29,6 +27,18 @@ struct GeneralPane: View {
         Card {
             ToggleRow(title: "Match the macOS wallpaper", detail: "Also sets a full-resolution still as your system wallpaper. Overture’s lock screen already does this while it’s on. Your old picture returns when you turn this off or quit. macOS can’t restore an Aerial, so you’d pick that again yourself.", isOn: $p.values.matchSystemWallpaper)
         }
+        Card {
+            Row(title: "Setup", detail: "Choose again what Overture shows and where.") { Button("Run Setup…") { model.openSetup() }.buttonStyle(QuietButton()) }
+        }
+    }
+}
+
+struct LoginRow: View {
+    @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginFailed = false
+
+    var body: some View {
+        ToggleRow(title: "Open at login", detail: loginFailed ? "macOS didn’t allow this. Move Overture to Applications and try again." : nil, isOn: Binding(get: { opensAtLogin }, set: setLogin))
     }
 
     private func setLogin(_ on: Bool) {

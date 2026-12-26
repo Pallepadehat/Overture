@@ -130,9 +130,22 @@ final class Preferences {
     var values: SettingsValues {
         didSet {
             guard values != oldValue else { return }
-            if !isTemporary, let data = try? JSONEncoder().encode(values) { store.set(data, forKey: Self.key) }
             onChange?(oldValue, values)
+            guard !isTemporary, saving == nil else { return }
+            // Dragging a slider changes this many times a second.
+            saving = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                self?.save()
+            }
         }
+    }
+    @ObservationIgnored private var saving: Task<Void, Never>?
+
+    func save() {
+        guard !isTemporary, saving != nil else { return }
+        saving?.cancel()
+        saving = nil
+        if let data = try? JSONEncoder().encode(values) { store.set(data, forKey: Self.key) }
     }
 
     @ObservationIgnored var onChange: ((SettingsValues, SettingsValues) -> Void)?
@@ -142,6 +155,10 @@ final class Preferences {
         isTemporary = store === UserDefaults.standard && CommandLine.arguments.contains { $0.hasPrefix("--") }
         values = store.data(forKey: Self.key).flatMap(Self.decode) ?? SettingsValues()
     }
+
+    var hasSaved: Bool { store.data(forKey: Self.key) != nil }
+    /// Before setup, everything is off.
+    func startOver() { values = .beforeSetup }
 
     /// Overlays stored values on the defaults, so adding a setting never resets the others.
     nonisolated static func decode(_ data: Data) -> SettingsValues? {

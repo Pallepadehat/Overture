@@ -69,9 +69,11 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
 
     func show(_ filter: LibraryFilter? = nil) {
         if let filter { navigation.filter = filter }
-        let window = window ?? make()
+        let isNew = window == nil, window = window ?? make()
         self.window = window
         AppWindows.present(window)
+        // Search waits to be asked for, rather than blinking at whoever came to look.
+        if isNew { Task { window.makeFirstResponder(nil) } }
     }
 
     private func make() -> NSWindow {
