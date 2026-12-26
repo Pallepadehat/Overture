@@ -18,8 +18,8 @@ struct NotchGeometry: Equatable {
         if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea, screen.safeAreaInsets.top > 0 {
             self.init(width: right.minX - left.maxX, height: screen.safeAreaInsets.top, isReal: true)
         } else {
-            // Taller than the menu bar on purpose: at its height, the cover is too small to make out.
-            self.init(width: 104, height: 36, isReal: false)
+            // As tall as the menu bar. Any more hangs over the windows below; any less hides the cover.
+            self.init(width: 96, height: 30, isReal: false)
         }
     }
     init(width: CGFloat, height: CGFloat, isReal: Bool) { self.width = width; self.height = height; self.isReal = isReal }
@@ -85,7 +85,7 @@ struct IslandView: View {
 
     // MARK: Announcing
 
-    private var peekSize: CGFloat { notch.isReal ? 12 : 13.5 }
+    private var peekSize: CGFloat { notch.isReal ? 12 : 13 }
     private func width(_ text: String, atMost limit: CGFloat) -> CGFloat {
         min(ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: peekSize, weight: .semibold)]).width) + 2, limit)
     }
@@ -192,12 +192,12 @@ struct IslandView: View {
 
     /// The two things that are there both small and large.
     private var travellers: some View {
-        let playing = model.nowPlaying, side = isOpen ? 54 : notch.height - (notch.isReal ? 10 : 11)
+        let playing = model.nowPlaying, side = isOpen ? 54 : notch.height - (notch.isReal ? 10 : 8)
         let coverX = isOpen ? flare + edge : flare + (wing - side) / 2, coverY = isOpen ? openTop : (notch.height - side) / 2
-        let wave = isOpen ? CGSize(width: 20, height: 17) : notch.isReal ? CGSize(width: 17, height: 14) : CGSize(width: 22, height: 18)
+        let wave = isOpen ? CGSize(width: 20, height: 17) : notch.isReal ? CGSize(width: 17, height: 14) : CGSize(width: 20, height: 16)
         let waveX = isOpen ? flare + edge + 2 : flare + (wing - wave.width) / 2, waveY = isOpen ? openTop + (54 - wave.height) / 2 : (notch.height - wave.height) / 2
         return ZStack {
-            Cover(image: playing.artwork, side: side, radius: isOpen ? notch.isReal ? 13 : 16 : notch.isReal ? 6 : 8)
+            Cover(image: playing.artwork, side: side, radius: isOpen ? notch.isReal ? 13 : 16 : notch.isReal ? 6 : 7)
                 .padding(.leading, coverX).padding(.top, coverY)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Waveform(isPlaying: playing.isPlaying, color: playing.glowColor ?? .white)
