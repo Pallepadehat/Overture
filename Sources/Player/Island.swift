@@ -7,6 +7,9 @@ struct NotchGeometry: Equatable {
     var isReal: Bool
 
     init(_ screen: NSScreen) {
+        #if DEBUG
+        if CommandLine.arguments.contains("--notch") { self.init(width: 185, height: 32, isReal: true); return }
+        #endif
         if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea, screen.safeAreaInsets.top > 0 {
             self.init(width: right.minX - left.maxX, height: screen.safeAreaInsets.top, isReal: true)
         } else {
@@ -41,7 +44,7 @@ struct NotchShape: Shape {
 /// One black shape that grows out of the notch. The cover and the waveform travel with it, and the
 /// rest of the player comes into focus behind them.
 struct IslandView: View {
-    static let window = CGSize(width: 440, height: 760)
+    static let window = CGSize(width: 700, height: 760)
     private static let width: CGFloat = 336
     let notch: NotchGeometry
     let name: String
@@ -61,12 +64,51 @@ struct IslandView: View {
     private var closedWidth: CGFloat { notch.width + wing * 2 + 12 - (notch.isReal ? 0 : 30) }
     private var size: CGSize {
         if isOpen { return CGSize(width: Self.width + flare * 2, height: contentHeight) }
-        return CGSize(width: closedWidth + (isHovered ? 12 : 0) + (isPeeking ? 34 : 0), height: notch.height + (isPeeking ? 27 : isHovered ? 5 : 0))
+        // A new song is announced to the sides only. It never hangs down over what's below.
+        return CGSize(width: isPeeking ? closedWidth + peekWidth : closedWidth + (isHovered ? 12 : 0), height: notch.height + (isHovered && !isPeeking ? 5 : 0))
+    }
+
+    // MARK: Announcing
+
+    private static let peekFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    private static func width(_ text: String, atMost limit: CGFloat) -> CGFloat {
+        min(ceil((text as NSString).size(withAttributes: [.font: peekFont]).width) + 2, limit)
+    }
+    /// Each side gets the same room, because the notch has to stay in the middle.
+    private func sideWidth(_ track: Track) -> CGFloat { max(Self.width(track.title, atMost: 150), Self.width(track.artist, atMost: 150)) }
+    private var peekWidth: CGFloat {
+        guard let track = model.nowPlaying.track else { return 0 }
+        if notch.isReal { return sideWidth(track) * 2 + 16 }
+        // Without a notch the names share the middle, some of which is there already.
+        let text = Self.width(track.title, atMost: 230) + Self.width(track.artist, atMost: 170) + 8 + 16
+        return max(text - (closedWidth - wing * 2 - 12), 24)
+    }
+
+    private func announcement(_ track: Track) -> some View {
+        Group {
+            if notch.isReal {
+                let side = sideWidth(track)
+                HStack(spacing: 0) {
+                    Text(track.title).fontWeight(.semibold).frame(width: side, alignment: .leading)
+                    Spacer(minLength: notch.width)
+                    Text(track.artist).foregroundStyle(.white.opacity(0.6)).frame(width: side, alignment: .trailing)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Text(track.title).fontWeight(.semibold).layoutPriority(1)
+                    Text(track.artist).foregroundStyle(.white.opacity(0.6))
+                }
+            }
+        }
+        .font(.system(size: 12)).lineLimit(1)
+        .padding(.horizontal, flare + wing + 2)
+        .frame(height: notch.height)
+        .accessibilityElement(children: .combine)
     }
 
     var body: some View {
         let playing = model.nowPlaying, hasSong = playing.track != nil
-        let shape = NotchShape(flare: flare, radius: isOpen ? 36 : isPeeking ? 17 : 11)
+        let shape = NotchShape(flare: flare, radius: isOpen ? 36 : 11)
         ZStack(alignment: .top) {
             if isOpen {
                 content
@@ -77,12 +119,9 @@ struct IslandView: View {
                         removal: .modifier(active: OutOfFocus(amount: 1), identity: OutOfFocus(amount: 0)).animation(.easeOut(duration: 0.16))))
             }
             if isPeeking, !isOpen, let track = playing.track {
-                HStack(spacing: 5) {
-                    Text(track.title).fontWeight(.semibold)
-                    Text(track.artist).foregroundStyle(.white.opacity(0.6))
-                }
-                .font(.system(size: 12)).lineLimit(1).padding(.horizontal, 20).padding(.top, notch.height + 3)
-                .transition(.blurReplace)
+                announcement(track)
+                    .id(track.id)
+                    .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.28).delay(0.14)), removal: .opacity.animation(.easeOut(duration: 0.12))))
             }
             travellers
         }
@@ -144,11 +183,7 @@ struct IslandView: View {
         return VStack(spacing: 0) {
             VStack(spacing: 10) {
                 HStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(playing.track?.title ?? "").font(.system(size: 15, weight: .semibold))
-                        Text(playing.track?.artist ?? "").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.55))
-                    }
-                    .lineLimit(1)
+                    Group { if let track = playing.track { SongTitle(track: track, size: 15) } }
                     .id(playing.track?.id).transition(.blurReplace)
                     Spacer(minLength: 6)
                     IconButton(symbol: isSearching ? "chevron.up" : "magnifyingglass", size: 13, width: 30, dim: 0.5, label: isSearching ? "Close search" : "Search") {
@@ -218,8 +253,15 @@ struct IslandView: View {
         guard model.preferences.values.islandPeek, !isOpen else { return }
         peek?.cancel()
         peek = Task {
+            // Better a moment late than with the last song's cover.
+            for _ in 0..<9 where model.nowPlaying.artworkTrack != model.nowPlaying.track?.id { try? await Task.sleep(for: .milliseconds(100)) }
+            guard !Task.isCancelled, !isOpen else { return }
             withAnimation(Self.grow) { isPeeking = true }
-            try? await Task.sleep(for: .seconds(2.6))
+            var stay = 3.0
+            #if DEBUG
+            if CommandLine.arguments.contains("--announce") { stay = 60 }
+            #endif
+            try? await Task.sleep(for: .seconds(stay))
             if !Task.isCancelled { withAnimation(Self.shrink) { isPeeking = false } }
         }
     }
