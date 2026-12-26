@@ -56,10 +56,10 @@ struct PlayersPane: View {
         @Bindable var p = model.preferences
         let v = p.values
         Card {
-            ToggleRow(title: "Dynamic Island", detail: "Lives in the notch. Point at it to open the player.", isOn: $p.values.island)
+            ToggleRow(title: "Dynamic Island", detail: "Lives in the notch, or floats where there is none. Point at it to open the player.", isOn: $p.values.island)
             if v.island {
                 Line()
-                ToggleRow(title: "On every display", detail: "Also draws one on displays without a notch.", isOn: $p.values.islandOnAllDisplays)
+                ToggleRow(title: "On every display", detail: "A round one floats at the top of displays without a notch.", isOn: $p.values.islandOnAllDisplays)
                 Line()
                 ToggleRow(title: "Announce new songs", isOn: $p.values.islandPeek)
             }

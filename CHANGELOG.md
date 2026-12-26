@@ -10,6 +10,7 @@
 
 ### Changed
 
+- On displays without a notch, the island is a floating pill, round on every side.
 - The island announces a new song by growing wider, not taller.
 - The menu bar no longer shows a waveform.
 - Moving waveforms and glows take a little less energy.

@@ -6,7 +6,7 @@ Live, spatial, 6K wallpapers for every display, and a lock screen built around y
 
 - **Wallpapers.** A library of 78 live scenes in five collections, drawn by the GPU at each display's own resolution, with favorites and search. Add your own photos (up to 8K) and videos. Photos with a clear subject are split into layers and become spatial. They shift with the pointer and with the angle of a MacBook's lid.
 - **Lock screen.** A clock cut from Liquid Glass, the song that is playing, and weather, battery and accessories. Click the cover to grow it to the whole screen.
-- **Players.** A Dynamic Island on every display, a tab that grows out of the Dock, the song in the menu bar, and a floating player with large art, lyrics or a compact card. Several apps can play at once, and each gets its own controls.
+- **Players.** A Dynamic Island on every display, hanging from the notch or floating as a pill where there is none, a tab that grows out of the Dock, the song in the menu bar, and a floating player with large art, lyrics or a compact card. Several apps can play at once, and each gets its own controls.
 - **Search.** Finds songs in your library and all of Apple Music, and plays them. ⌃⌥M opens it from anywhere.
 - **Live background.** The song's music video, or the album's animated cover, or else the cover art.
 - **Lyrics.** They light up word by word, with real timings where LRCLIB has them.

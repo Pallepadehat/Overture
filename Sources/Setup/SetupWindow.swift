@@ -21,7 +21,7 @@ enum Feature: String, CaseIterable, Identifiable {
         switch self {
         case .desktop: "Moves behind your windows"
         case .lock: "Clock, music and lyrics"
-        case .island: "Your music, in the notch"
+        case .island: "Your song, always in view"
         case .menuBar: "What’s playing, up top"
         case .dock: "Controls beside your apps"
         case .floating: "Big cover, anywhere"

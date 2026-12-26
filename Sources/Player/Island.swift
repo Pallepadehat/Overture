@@ -1,10 +1,15 @@
 import SwiftUI
 
-/// Where the notch is, or where one would be on a display without it.
+/// Where the notch is. On a display without one, the island is a pill of its own, floating just
+/// below the edge.
 struct NotchGeometry: Equatable {
     var width: CGFloat
     var height: CGFloat
     var isReal: Bool
+    /// The gap above a floating island.
+    var top: CGFloat { isReal ? 0 : 3 }
+
+    static var hasNotch: Bool { NSScreen.screens.contains { NotchGeometry($0).isReal } }
 
     init(_ screen: NSScreen) {
         #if DEBUG
@@ -13,19 +18,27 @@ struct NotchGeometry: Equatable {
         if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea, screen.safeAreaInsets.top > 0 {
             self.init(width: right.minX - left.maxX, height: screen.safeAreaInsets.top, isReal: true)
         } else {
-            self.init(width: 120, height: min(max(screen.frame.maxY - screen.visibleFrame.maxY, 24), 32), isReal: false)
+            // Inside the menu bar, with a little air around it.
+            self.init(width: 70, height: min(max(screen.frame.maxY - screen.visibleFrame.maxY - 4, 24), 28), isReal: false)
         }
     }
     init(width: CGFloat, height: CGFloat, isReal: Bool) { self.width = width; self.height = height; self.isReal = isReal }
 }
 
-/// Square with the top edge of the display, flaring into it the way the notch does.
-struct NotchShape: Shape {
+/// Square with the top edge of the display, flaring into it the way the notch does. Floating, it
+/// is rounded all the way around instead, and a pill whenever it is small.
+struct NotchShape: InsettableShape {
+    var isFloating = false
+    var inset: CGFloat = 0
     var flare: CGFloat
     var radius: CGFloat
     var animatableData: AnimatablePair<CGFloat, CGFloat> { get { .init(flare, radius) } set { flare = newValue.first; radius = newValue.second } }
 
-    func path(in r: CGRect) -> Path {
+    func inset(by amount: CGFloat) -> NotchShape { var shape = self; shape.inset += amount; return shape }
+
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: inset, dy: inset)
+        if isFloating { return Path(roundedRect: r, cornerRadius: max(0, min(radius - inset, r.width / 2, r.height / 2)), style: .continuous) }
         let f = min(flare, r.width / 4), c = min(radius, (r.width - 2 * f) / 2, max(0, r.height - f))
         var p = Path()
         p.move(to: CGPoint(x: r.minX, y: r.minY))
@@ -41,11 +54,11 @@ struct NotchShape: Shape {
     }
 }
 
-/// One black shape that grows out of the notch. The cover and the waveform travel with it, and the
+/// One black shape that grows out of the notch, or out of a pill where there is none. The cover and the waveform travel with it, and the
 /// rest of the player comes into focus behind them.
 struct IslandView: View {
     static let window = CGSize(width: 700, height: 760)
-    private static let width: CGFloat = 336
+    private var width: CGFloat { notch.isReal ? 336 : 356 }
     let notch: NotchGeometry
     let name: String
     @Environment(AppModel.self) private var model
@@ -59,13 +72,15 @@ struct IslandView: View {
     @State private var pending: Task<Void, Never>?
     @State private var peek: Task<Void, Never>?
 
-    private var flare: CGFloat { isOpen ? 16 : 6 }
+    private var flare: CGFloat { !notch.isReal ? 0 : isOpen ? 16 : 6 }
     private var wing: CGFloat { notch.height + 8 }
-    private var closedWidth: CGFloat { notch.width + wing * 2 + 12 - (notch.isReal ? 0 : 30) }
+    private var closedWidth: CGFloat { notch.width + wing * 2 + (notch.isReal ? 12 : 0) }
     private var size: CGSize {
-        if isOpen { return CGSize(width: Self.width + flare * 2, height: contentHeight) }
+        // A floating island swells out of a dot when the music starts, and back into one.
+        if !notch.isReal, model.nowPlaying.track == nil { return CGSize(width: notch.height, height: notch.height) }
+        if isOpen { return CGSize(width: width + flare * 2, height: contentHeight) }
         // A new song is announced to the sides only. It never hangs down over what's below.
-        return CGSize(width: isPeeking ? closedWidth + peekWidth : closedWidth + (isHovered ? 12 : 0), height: notch.height + (isHovered && !isPeeking ? 5 : 0))
+        return CGSize(width: isPeeking ? closedWidth + peekWidth : closedWidth + (isHovered ? 12 : 0), height: notch.height + (isHovered && !isPeeking ? notch.isReal ? 5 : 3 : 0))
     }
 
     // MARK: Announcing
@@ -81,7 +96,7 @@ struct IslandView: View {
         if notch.isReal { return sideWidth(track) * 2 + 16 }
         // Without a notch the names share the middle, some of which is there already.
         let text = Self.width(track.title, atMost: 230) + Self.width(track.artist, atMost: 170) + 8 + 16
-        return max(text - (closedWidth - wing * 2 - 12), 24)
+        return max(text - notch.width, 24)
     }
 
     private func announcement(_ track: Track) -> some View {
@@ -108,7 +123,8 @@ struct IslandView: View {
 
     var body: some View {
         let playing = model.nowPlaying, hasSong = playing.track != nil
-        let shape = NotchShape(flare: flare, radius: isOpen ? 36 : 11)
+        let floats = !notch.isReal
+        let shape = NotchShape(isFloating: floats, flare: flare, radius: isOpen ? floats ? 42 : 36 : floats ? 60 : 11)
         ZStack(alignment: .top) {
             if isOpen {
                 content
@@ -130,13 +146,15 @@ struct IslandView: View {
         .clipShape(shape)
         .background { surface(shape) }
         .contentShape(shape)
+        .scaleEffect(floats && !hasSong ? 0.3 : 1)
+        .padding(.top, notch.top)
         .onTapGesture { if !isOpen { open() } }
         .background(HoverArea(action: hover))
         .opacity(hasSong ? 1 : 0)
         .allowsHitTesting(hasSong)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
-        .animation(.smooth, value: hasSong)
+        .animation(floats ? Self.grow : .smooth, value: hasSong)
         .onChange(of: playing.track?.id) { _, id in if id != nil { announce() } else { close() } }
         .onChange(of: isOpen) { _, open in playing.setWatched(open, by: name) }
         .onReceive(NotificationCenter.default.publisher(for: .closePlayers)) { _ in close() }
@@ -145,8 +163,22 @@ struct IslandView: View {
         #endif
     }
 
+    @ViewBuilder private func surface(_ shape: NotchShape) -> some View {
+        if notch.isReal { hanging(shape) } else { floating(shape) }
+    }
+
+    /// Black all through, with only a breath of the cover's colour, and an edge to hold it against
+    /// dark wallpapers.
+    private func floating(_ shape: NotchShape) -> some View {
+        ZStack {
+            shape.fill(.black).shadow(color: .black.opacity(isOpen ? 0.45 : 0.22), radius: isOpen ? 22 : 4, y: isOpen ? 10 : 1)
+            if isOpen { SoundGlow(scale: 0.5).frame(height: 90).frame(maxHeight: .infinity, alignment: .bottom).clipShape(shape).transition(.opacity) }
+            shape.strokeBorder(.white.opacity(isOpen ? 0.12 : 0.08), lineWidth: 0.5)
+        }
+    }
+
     /// Solid black where it meets the notch, clearing into glass towards the bottom.
-    private func surface(_ shape: NotchShape) -> some View {
+    private func hanging(_ shape: NotchShape) -> some View {
         ZStack {
             if hasGlass { Color.clear.glassEffect(.clear.tint(.black.opacity(0.2)), in: shape) }
             LinearGradient(stops: [
@@ -160,12 +192,12 @@ struct IslandView: View {
 
     /// The two things that are there both small and large.
     private var travellers: some View {
-        let playing = model.nowPlaying, side = isOpen ? 54 : notch.height - 10
-        let coverX = isOpen ? flare + 17 : flare + (wing - side) / 2, coverY = isOpen ? openTop : 5
+        let playing = model.nowPlaying, side = isOpen ? 54 : notch.height - (notch.isReal ? 10 : 8)
+        let coverX = isOpen ? flare + edge : flare + (wing - side) / 2, coverY = isOpen ? openTop : (notch.height - side) / 2
         let wave = isOpen ? CGSize(width: 20, height: 17) : CGSize(width: 17, height: 14)
-        let waveX = isOpen ? flare + 19 : flare + (wing - wave.width) / 2, waveY = isOpen ? openTop + (54 - wave.height) / 2 : (notch.height - wave.height) / 2
+        let waveX = isOpen ? flare + edge + 2 : flare + (wing - wave.width) / 2, waveY = isOpen ? openTop + (54 - wave.height) / 2 : (notch.height - wave.height) / 2
         return ZStack {
-            Cover(image: playing.artwork, side: side, radius: isOpen ? 13 : 6)
+            Cover(image: playing.artwork, side: side, radius: isOpen ? notch.isReal ? 13 : 16 : 6)
                 .padding(.leading, coverX).padding(.top, coverY)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Waveform(isPlaying: playing.isPlaying, color: playing.glowColor ?? .white)
@@ -176,7 +208,9 @@ struct IslandView: View {
         .allowsHitTesting(false)
     }
 
-    private var openTop: CGFloat { notch.isReal ? notch.height + 1 : 17 }
+    private var openTop: CGFloat { notch.isReal ? notch.height + 1 : 19 }
+    /// Rounder corners need more room inside them.
+    private var edge: CGFloat { notch.isReal ? 17 : 21 }
 
     private var content: some View {
         let playing = model.nowPlaying, isSearching = tab != .none
@@ -201,10 +235,10 @@ struct IslandView: View {
                     OutputButton().frame(width: 35, height: 35).background(.white.opacity(0.1), in: .circle)
                 }
             }
-            .padding(.horizontal, 17).padding(.top, openTop).padding(.bottom, 15)
+            .padding(.horizontal, edge).padding(.top, openTop).padding(.bottom, notch.isReal ? 15 : 18)
             ForEach(playing.sessions.dropFirst()) { session in
                 Hairline()
-                SessionRow(session: session)
+                SessionRow(session: session).padding(.horizontal, edge - 17).padding(.bottom, session.id == playing.sessions.last?.id && !notch.isReal && !isSearching ? 4 : 0)
             }
             if isSearching {
                 Hairline()
@@ -212,7 +246,7 @@ struct IslandView: View {
                 if tab == .queue { QueueList() } else { SearchResults() }
             }
         }
-        .frame(width: Self.width)
+        .frame(width: width)
         .animation(Self.grow, value: playing.sessions.count)
         .animation(Self.grow, value: tab)
     }
@@ -237,7 +271,7 @@ struct IslandView: View {
     private func open() {
         guard !isOpen, model.nowPlaying.track != nil else { return }
         peek?.cancel()
-        hasGlass = true
+        hasGlass = notch.isReal
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         withAnimation(Self.grow) { isPeeking = false; isOpen = true }
     }

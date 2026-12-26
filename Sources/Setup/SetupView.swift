@@ -175,10 +175,11 @@ private struct FeaturePicture: View {
                     player(width: 86, height: 18)
                 }
             case .island:
+                let hangs = NotchGeometry.hasNotch
                 HStack { cover(11); Spacer(); bars }
-                    .padding(.horizontal, 11).frame(width: 118, height: 19)
-                    .background(.black, in: NotchShape(flare: 4, radius: 8))
-                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.horizontal, hangs ? 11 : 8).frame(width: 118, height: 19)
+                    .background(.black, in: NotchShape(isFloating: !hangs, flare: 4, radius: hangs ? 8 : 10))
+                    .frame(maxHeight: .infinity, alignment: .top).padding(.top, hangs ? 0 : 6)
             case .menuBar:
                 HStack(spacing: 5) {
                     line(16, 0.5); line(12, 0.5); Spacer()
