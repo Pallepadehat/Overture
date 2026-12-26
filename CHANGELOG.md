@@ -6,10 +6,13 @@
 
 - **Wallpaper library.** 78 live scenes in five collections, in a window of their own, with favorites, search and a preview that moves.
 - **Setup.** Overture asks what you want before it turns anything on. Run it again under General in Settings.
-- **Apple Music.** Click a title to open the song in Music. Right-click for the artist or a link. The large player's menu has repeat.
+- **Apple Music.** Any song plays in the background, without Music's window ever opening, and needs no Accessibility permission. Play Next adds one to the queue. Right-click a title for the artist or a link.
+
+- **Floating player.** Drag its corner to resize it. Right-click it for style, size, a corner to sit in, locking it in place and keeping it on top.
 
 ### Changed
 
+- Players open the way they were left, with the queue shown or hidden.
 - On displays without a notch, the island is a floating pill, round on every side.
 - The island announces a new song by growing wider, not taller.
 - The menu bar no longer shows a waveform.

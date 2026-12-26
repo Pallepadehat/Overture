@@ -28,7 +28,7 @@ Needs macOS 26 or later. Overture keeps itself up to date with [Sparkle](https:/
 Needs macOS 26 and Xcode 26 or later. Set your own `DEVELOPMENT_TEAM` in `project.yml`.
 A stable signature matters: macOS ties the Automation and audio permissions to it.
 
-Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--then-art`, `--as-locked` and `--import <file>`. `--library <collection>` opens the library and `--setup [0-2]` setup, as on a new Mac. For the players: `--demo`, `--floating art|compact`, `--lyrics`, `--queue`, `--search <text>`, `--island`, `--announce`, `--notch`, `--dock`, `--dock-search`, `--menu` and `--find`. `--updater` turns on updates, which debug builds leave off. With any of these, settings are not saved.
+Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--then-art`, `--as-locked` and `--import <file>`. `--library <collection>` opens the library and `--setup [0-2]` setup, as on a new Mac. For the players: `--demo`, `--floating art|compact`, `--width <points>`, `--lyrics`, `--queue`, `--search <text>`, `--island`, `--announce`, `--notch`, `--dock`, `--dock-search`, `--menu` and `--find`. `--updater` turns on updates, which debug builds leave off. With any of these, settings are not saved.
 
 ## How it is put together
 
@@ -50,7 +50,7 @@ Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--t
 - The animated covers are read from Apple Music's web page, which has no official API and may change.
 - The login screen is one solid window, so nothing fits between its wallpaper and the password field. Overture therefore becomes the macOS wallpaper while it runs: a small extension (`WallpaperExtension`) shows a live layer from the app. Your own wallpaper, Aerials included, is put back when Overture quits. After a crash it is put back the next time Overture quits normally.
 - macOS's own large clock is switched off while Overture's clock is on, also on the screen saver, and put back the same way.
-- Music has no command to play a song that isn't in the library. Overture opens the song's page in the background and presses its play button, which needs the Accessibility permission.
+- Music has no public command to play a song that isn't in the library. Overture hands it the song's store id the way Siri does, with a private call, so Music never has to come to the front.
 - What other apps play, and exactly which Apple Music song is on, is read with a private framework, through a small `osascript` helper.
 
 ## Making a release

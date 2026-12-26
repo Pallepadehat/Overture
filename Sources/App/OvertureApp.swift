@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.preferences.values.floatingStyle = style
             model.preferences.values.floatingPlayer = true
         }
+        if let width = value("--width").flatMap(Double.init) { model.preferences.values.floatingWidth = width }
         if arguments.contains("--menu") { Task { try? await Task.sleep(for: .seconds(1)); model.players.toggleMenu() } }
         if arguments.contains("--find") {
             Task {

@@ -38,6 +38,8 @@ enum FloatingStyle: String, Codable, CaseIterable, Identifiable {
     var title: String { self == .art ? "Large art" : "Compact" }
 }
 
+enum FloatingPage: String, Codable { case art, lyrics, queue }
+
 enum GlassLook: String, Codable, CaseIterable, Identifiable {
     case clear, tinted, dark
     var id: Self { self }
@@ -97,6 +99,15 @@ struct SettingsValues: Codable, Equatable {
     var dockPlayer = true
     var floatingPlayer = false
     var floatingStyle = FloatingStyle.art
+    var floatingArtWidth = 286.0
+    var floatingCompactWidth = 340.0
+    /// Stays where it is, whatever is dragged.
+    var floatingLocked = false
+    var floatingOnTop = true
+    var floatingPage = FloatingPage.art
+    /// Whether the lists of what plays next were left open.
+    var floatingQueue = false
+    var dockQueue = true
     var glass = GlassLook.clear
     var hotKey = HotKeyChoice.controlOptionM
     var searchAppleMusic = true

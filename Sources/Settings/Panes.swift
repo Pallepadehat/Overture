@@ -70,9 +70,13 @@ struct PlayersPane: View {
             ToggleRow(title: "Song in the menu bar", isOn: $p.values.menuBarPlayer)
         }
         Card {
-            ToggleRow(title: "Floating player", detail: "Drag it anywhere. Click the cover to change its size.", isOn: $p.values.floatingPlayer)
+            ToggleRow(title: "Floating player", detail: "Drag it anywhere. Click the cover to change its style.", isOn: $p.values.floatingPlayer)
             Line()
-            PickerRow(title: "Size", options: FloatingStyle.allCases, label: \.title, selection: $p.values.floatingStyle)
+            PickerRow(title: "Style", detail: "Drag the player’s lower right corner to resize it. Right-click it for more.", options: FloatingStyle.allCases, label: \.title, selection: $p.values.floatingStyle)
+            Line()
+            ToggleRow(title: "Lock its position", isOn: $p.values.floatingLocked)
+            Line()
+            ToggleRow(title: "Keep it above other windows", isOn: $p.values.floatingOnTop)
         }
         Card {
             Row(title: "Search from anywhere", detail: "Opens the floating player, ready to type.") {

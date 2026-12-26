@@ -279,7 +279,8 @@ struct IslandView: View {
     private func close() {
         guard isOpen else { return }
         withAnimation(Self.shrink) { isOpen = false } completion: {
-            if !isOpen { hasGlass = false; tab = .none }
+            // The queue stays open for next time. A search is over.
+            if !isOpen { hasGlass = false; if tab != .queue { tab = .none } }
         }
     }
 

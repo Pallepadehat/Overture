@@ -12,7 +12,10 @@ final class PlayersController {
     private var floating: PlayerPanel?
     private var clicks: Any?
     private let hotKey = HotKey()
-    private static let originKey = "floatingPlayerTopLeft"
+    private static let placeKey = "floatingPlayerPlace"
+    private var floatingWidth = 0.0
+    /// Told by the player itself, which is as tall as what it shows.
+    var floatingHeight: CGFloat = 170
 
     init(model: AppModel) { self.model = model }
 
@@ -93,13 +96,31 @@ final class PlayersController {
             floating = nil
             return
         }
-        if let floating { keepOnScreen(floating); return }
-        let panel = PlayerPanel(level: .floating)
+        if let floating {
+            floating.level = v.floatingOnTop ? .floating : .normal
+            // A larger size or another style may need more room than there is beside it.
+            if v.floatingWidth != floatingWidth {
+                let old = floatingWidth
+                floatingWidth = v.floatingWidth
+                keepOnScreen(floating)
+                fitFloating(max(old, floatingWidth))
+                Task { [weak self] in try? await Task.sleep(for: .milliseconds(700)); if let self { fitFloating(floatingWidth) } }
+            }
+            return
+        }
+        let panel = PlayerPanel(level: v.floatingOnTop ? .floating : .normal)
         panel.host(FloatingPlayerView().environment(model))
-        let size = FloatingPlayerView.window, area = NSScreen.main?.visibleFrame ?? .zero
-        var top = CGPoint(x: area.maxX - size.width, y: area.maxY - 8)
-        if let saved = UserDefaults.standard.array(forKey: Self.originKey) as? [Double], saved.count == 2 { top = CGPoint(x: saved[0], y: saved[1]) }
-        panel.setFrame(CGRect(x: top.x, y: top.y - size.height, width: size.width, height: size.height), display: true)
+        floatingWidth = v.floatingWidth
+        panel.setContentSize(CGSize(width: floatingWidth + FloatingPlayerView.inset * 2, height: FloatingPlayerView.height))
+        let area = NSScreen.main?.visibleFrame ?? .zero, defaults = UserDefaults.standard
+        if let saved = defaults.array(forKey: Self.placeKey) as? [Double], saved.count == 2 {
+            place(panel, at: CGPoint(x: saved[0], y: saved[1]))
+        } else if let old = defaults.array(forKey: "floatingPlayerTopLeft") as? [Double], old.count == 2 {
+            // It used to sit in the middle of a window 400 wide.
+            place(panel, at: CGPoint(x: old[0] + (400 - v.floatingWidth) / 2, y: old[1] - FloatingPlayerView.inset))
+        } else {
+            place(panel, at: CGPoint(x: area.maxX - v.floatingWidth - 26, y: area.maxY - 34))
+        }
         floating = panel
         keepOnScreen(panel)
         panel.orderFrontRegardless()
@@ -109,13 +130,42 @@ final class PlayersController {
         }
     }
 
-    private func remember(_ panel: NSPanel) { UserDefaults.standard.set([panel.frame.minX, panel.frame.maxY], forKey: Self.originKey) }
+    /// The player's own top left corner, inside its larger window.
+    private func place(of panel: NSPanel) -> CGPoint { CGPoint(x: panel.frame.minX + FloatingPlayerView.inset, y: panel.frame.maxY - FloatingPlayerView.inset) }
+    private func place(_ panel: NSPanel, at point: CGPoint) { panel.setFrameTopLeftPoint(CGPoint(x: point.x - FloatingPlayerView.inset, y: point.y + FloatingPlayerView.inset)) }
 
-    /// A display may have gone since last time.
+    /// The window is no wider than it must be: macOS shows it only on the display most of it is on.
+    func fitFloating(_ width: Double) {
+        guard let floating else { return }
+        var frame = floating.frame
+        frame.size.width = width + FloatingPlayerView.inset * 2
+        if frame != floating.frame { floating.setFrame(frame, display: true) }
+    }
+
+    private func remember(_ panel: NSPanel) {
+        guard !model.preferences.isTemporary else { return }
+        let point = place(of: panel)
+        UserDefaults.standard.set([point.x, point.y], forKey: Self.placeKey)
+    }
+
+    /// A display may have gone since last time, or the player grown.
     private func keepOnScreen(_ panel: NSPanel) {
-        let handle = CGRect(x: panel.frame.midX - 60, y: panel.frame.maxY - 120, width: 120, height: 80)
-        guard !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(handle) }), let area = NSScreen.main?.visibleFrame else { return }
-        panel.setFrameTopLeftPoint(CGPoint(x: area.maxX - panel.frame.width, y: area.maxY - 8))
+        guard let area = screen(under: panel)?.visibleFrame else { return }
+        let point = place(of: panel), better = FloatingPlace.clamped(point, width: floatingWidth, in: area)
+        if better != point { place(panel, at: better) }
+    }
+
+    private func screen(under panel: NSPanel) -> NSScreen? {
+        let point = place(of: panel), handle = CGRect(x: point.x, y: point.y - 120, width: floatingWidth, height: 120)
+        let screen = NSScreen.screens.max { Self.overlap($0, handle) < Self.overlap($1, handle) }
+        return screen.map { Self.overlap($0, handle) > 0 ? $0 : NSScreen.main ?? $0 }
+    }
+    private static func overlap(_ screen: NSScreen, _ rect: CGRect) -> CGFloat { let r = screen.frame.intersection(rect); return r.isNull ? 0 : r.width * r.height }
+
+    func moveFloating(to corner: FloatingPlace.Corner) {
+        guard let floating, let area = screen(under: floating)?.visibleFrame else { return }
+        let gap: CGFloat = 14, height = floatingHeight
+        place(floating, at: CGPoint(x: corner.isRight ? area.maxX - floatingWidth - gap : area.minX + gap, y: corner.isBottom ? area.minY + height + gap : area.maxY - gap))
     }
 
     func toggleMenu() { menuBar?.toggle() }
