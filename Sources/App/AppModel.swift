@@ -61,6 +61,7 @@ final class AppModel {
     }
 
     func stop() {
+        preferences.save()
         nowPlaying.stop()
         equalizer.stop()
         lock.stop()
@@ -130,6 +131,10 @@ final class AppModel {
     // MARK: Changes
 
     private func settingsChanged(_ old: SettingsValues, _ new: SettingsValues) {
+        // A heart changes nothing on any screen.
+        var same = old
+        (same.favorites, same.shuffleFavorites) = (new.favorites, new.shuffleFavorites)
+        if same == new { return }
         desktop.update()
         lock.updateWallpaper()
         lock.update()
