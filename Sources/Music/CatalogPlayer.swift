@@ -8,7 +8,8 @@ import AppKit
 enum CatalogPlayer {
     enum Outcome { case done, unavailable }
 
-    private typealias Reply = @convention(block) (UInt32, CFArray?) -> Void
+    /// An error, or zero. Nothing else is passed, whatever is left in the registers after it.
+    private typealias Reply = @convention(block) (UInt32) -> Void
     private struct Calls: @unchecked Sendable {
         let create: @convention(c) (CFAllocator?, UInt32) -> UnsafeMutableRawPointer?
         let setSongs: @convention(c) (UnsafeMutableRawPointer, CFArray) -> Void
@@ -49,7 +50,7 @@ enum CatalogPlayer {
         calls.setSongs(list, songs.map(String.init) as CFArray)
         return await withCheckedContinuation { continuation in
             let once = Once(continuation)
-            work(calls, list) { error, _ in once.finish(error == 0 ? .done : .unavailable) }
+            work(calls, list) { error in once.finish(error == 0 ? .done : .unavailable) }
             DispatchQueue.global().asyncAfter(deadline: .now() + 8) { once.finish(.unavailable) }
         }
     }
