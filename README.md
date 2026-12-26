@@ -4,8 +4,8 @@ Live, spatial, 6K wallpapers for every display, and a lock screen built around y
 
 ## What it does
 
-- **Wallpapers.** Ten scenes drawn by the GPU at each display's own resolution, plus your own photos (up to 8K) and videos. Photos with a clear subject are split into layers and become spatial. They shift with the pointer and with the angle of a MacBook's lid.
-- **Lock screen.** A clock cut from Liquid Glass, the song that is playing in Spotify or Apple Music, and weather, battery and accessories. Click the cover to grow it to the whole screen.
+- **Wallpapers.** A library of 78 live scenes in five collections, drawn by the GPU at each display's own resolution, with favorites and search. Add your own photos (up to 8K) and videos. Photos with a clear subject are split into layers and become spatial. They shift with the pointer and with the angle of a MacBook's lid.
+- **Lock screen.** A clock cut from Liquid Glass, the song that is playing, and weather, battery and accessories. Click the cover to grow it to the whole screen.
 - **Players.** A Dynamic Island on every display, a tab that grows out of the Dock, the song in the menu bar, and a floating player with large art, lyrics or a compact card. Several apps can play at once, and each gets its own controls.
 - **Search.** Finds songs in your library and all of Apple Music, and plays them. ⌃⌥M opens it from anywhere.
 - **Live background.** The song's music video, or the album's animated cover, or else the cover art.
@@ -28,7 +28,7 @@ Needs macOS 26 or later. Overture keeps itself up to date with [Sparkle](https:/
 Needs macOS 26 and Xcode 26 or later. Set your own `DEVELOPMENT_TEAM` in `project.yml`.
 A stable signature matters: macOS ties the Automation and audio permissions to it.
 
-Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--then-art`, `--as-locked` and `--import <file>`. For the players: `--demo`, `--floating art|compact`, `--lyrics`, `--queue`, `--search <text>`, `--island`, `--dock`, `--dock-search`, `--menu` and `--find`. `--updater` turns on updates, which debug builds leave off. With any of these, settings are not saved.
+Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--then-art`, `--as-locked` and `--import <file>`. `--library <collection>` opens the library and `--setup [0-2]` setup, as on a new Mac. For the players: `--demo`, `--floating art|compact`, `--lyrics`, `--queue`, `--search <text>`, `--island`, `--announce`, `--notch`, `--dock`, `--dock-search`, `--menu` and `--find`. `--updater` turns on updates, which debug builds leave off. With any of these, settings are not saved.
 
 ## How it is put together
 
@@ -39,6 +39,8 @@ Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--t
 | `Sources/Player` | The island, Dock, menu bar and floating players, and what they share |
 | `Sources/Lock` | The lock screen's windows and views, and choosing the macOS wallpaper |
 | `WallpaperExtension` | Shows Overture's picture inside the macOS wallpaper, adapted from Phosphene (see `THIRD_PARTY_NOTICES.md`) |
+| `Sources/Library` | The wallpaper library |
+| `Sources/Setup` | The questions a new Mac is asked |
 | `Sources/Settings` | The settings window |
 
 ## Good to know
@@ -48,8 +50,8 @@ Debug builds take `--settings <section>`, `--preview`, `--art`, `--no-art`, `--t
 - The animated covers are read from Apple Music's web page, which has no official API and may change.
 - The login screen is one solid window, so nothing fits between its wallpaper and the password field. Overture therefore becomes the macOS wallpaper while it runs: a small extension (`WallpaperExtension`) shows a live layer from the app. Your own wallpaper, Aerials included, is put back when Overture quits. After a crash it is put back the next time Overture quits normally.
 - macOS's own large clock is switched off while Overture's clock is on, also on the screen saver, and put back the same way.
-- Music has no command to play a song that isn't in the library. Overture opens the song's page in the background and presses its play button, which needs the Accessibility permission. Spotify has no equivalent, so there a search opens in Spotify.
-- What other apps play is read with a private framework, through a small `osascript` helper.
+- Music has no command to play a song that isn't in the library. Overture opens the song's page in the background and presses its play button, which needs the Accessibility permission.
+- What other apps play, and exactly which Apple Music song is on, is read with a private framework, through a small `osascript` helper.
 
 ## Making a release
 

@@ -93,15 +93,6 @@ struct ShuffleButton: View {
     }
 }
 
-struct RepeatButton: View {
-    @Environment(AppModel.self) private var model
-    var body: some View {
-        let mode = model.nowPlaying.current?.repeats ?? .off
-        IconButton(symbol: mode == .one ? "repeat.1" : "repeat", size: 15, dim: mode == .off ? 0.5 : 1, label: mode == .off ? "Repeat all" : mode == .all ? "Repeat this song" : "Turn repeat off") { model.nowPlaying.cycleRepeat() }
-            .overlay(alignment: .bottom) { Circle().fill(.white).frame(width: 3.5, height: 3.5).opacity(mode == .off ? 0 : 1) }
-    }
-}
-
 /// The song and who made it. Click for its page in Apple Music, right-click for more.
 struct SongTitle: View {
     let track: Track
