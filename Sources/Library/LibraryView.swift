@@ -94,6 +94,10 @@ struct LibraryView: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
             .help("Add your own photos and videos").accessibilityLabel("Add your own photos and videos")
+            Button { model.openSettings() } label: { Image(systemName: "gearshape").font(.system(size: 14, weight: .semibold)).frame(width: 36, height: 36).contentShape(.circle) }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .help("Settings").accessibilityLabel("Settings")
         }
         // Past the window's own buttons.
         .padding(.leading, 88).padding(.trailing, 14).padding(.top, 8)
@@ -135,17 +139,11 @@ struct LibraryView: View {
         switch filter {
         case .favorites:
             grid(filter.title, detail: filter.detail, model.preferences.values.favorites.compactMap(model.library.find), current: current) {
-                ContentUnavailableView("No favorites yet", systemImage: "heart", description: Text("Click the heart on a wallpaper to keep it here. Shuffle can stick to these."))
+                EmptyShelf(kind: .favorites) { navigation.filter = .all }
             }
         case .yours:
             grid(filter.title, detail: model.library.failure ?? filter.detail, model.library.yours, current: current) {
-                ContentUnavailableView {
-                    Label("Add your own", systemImage: "photo.badge.plus")
-                } description: {
-                    Text("Photos up to 8K, and videos. Drop them anywhere in this window.\nPhotos with a clear subject become spatial.")
-                } actions: {
-                    Button("Choose…") { isImporting = true }.buttonStyle(QuietButton())
-                }
+                EmptyShelf(kind: .yours, isBusy: model.library.importing > 0) { isImporting = true }
             }
         case .collection(let collection):
             grid(filter.title, detail: filter.detail, collection.scenes.map { Wallpaper(source: .scene($0)) }, current: current) { EmptyView() }

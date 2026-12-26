@@ -118,6 +118,7 @@ struct SettingsView: View {
                 .padding(.bottom, 28)
             }
             .id(navigation.section)
+            .scrollIndicators(.never)
             .scrollEdgeEffectStyle(.soft, for: .top)
         }
         .background(Color(red: 0.05, green: 0.08, blue: 0.11).opacity(0.42))
@@ -161,12 +162,12 @@ struct SettingsView: View {
     /// Wallpapers have a window of their own.
     private var libraryButton: some View {
         Button { model.openLibrary() } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 WallpaperThumbnail(wallpaper: model.library.wallpaper(model.wallpaperID(for: NSScreen.main?.uuid ?? "")))
-                    .frame(width: 42, height: 27).clipShape(.rect(cornerRadius: 6, style: .continuous))
-                Text("Wallpapers").font(.system(size: 13, weight: .semibold))
+                    .frame(width: 34, height: 26).clipShape(.rect(cornerRadius: 6, style: .continuous))
+                Text("Wallpapers").font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize()
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.up.forward").font(.system(size: 10, weight: .bold)).foregroundStyle(.white.opacity(0.45))
+                Image(systemName: "arrow.up.forward").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.45))
             }
             .padding(6).padding(.trailing, 4)
             .background(.white.opacity(0.08), in: .rect(cornerRadius: 10, style: .continuous))
