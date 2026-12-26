@@ -7,7 +7,7 @@ struct NotchGeometry: Equatable {
     var height: CGFloat
     var isReal: Bool
     /// The gap above a floating island.
-    var top: CGFloat { isReal ? 0 : 3 }
+    var top: CGFloat { isReal ? 0 : 2 }
 
     static var hasNotch: Bool { NSScreen.screens.contains { NotchGeometry($0).isReal } }
 
@@ -18,8 +18,8 @@ struct NotchGeometry: Equatable {
         if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea, screen.safeAreaInsets.top > 0 {
             self.init(width: right.minX - left.maxX, height: screen.safeAreaInsets.top, isReal: true)
         } else {
-            // Inside the menu bar, with a little air around it.
-            self.init(width: 70, height: min(max(screen.frame.maxY - screen.visibleFrame.maxY - 4, 24), 28), isReal: false)
+            // A touch taller than the menu bar, so there is room for the cover.
+            self.init(width: 104, height: min(max(screen.frame.maxY - screen.visibleFrame.maxY + 3, 30), 34), isReal: false)
         }
     }
     init(width: CGFloat, height: CGFloat, isReal: Bool) { self.width = width; self.height = height; self.isReal = isReal }
@@ -85,17 +85,17 @@ struct IslandView: View {
 
     // MARK: Announcing
 
-    private static let peekFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
-    private static func width(_ text: String, atMost limit: CGFloat) -> CGFloat {
-        min(ceil((text as NSString).size(withAttributes: [.font: peekFont]).width) + 2, limit)
+    private var peekSize: CGFloat { notch.isReal ? 12 : 13.5 }
+    private func width(_ text: String, atMost limit: CGFloat) -> CGFloat {
+        min(ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: peekSize, weight: .semibold)]).width) + 2, limit)
     }
     /// Each side gets the same room, because the notch has to stay in the middle.
-    private func sideWidth(_ track: Track) -> CGFloat { max(Self.width(track.title, atMost: 150), Self.width(track.artist, atMost: 150)) }
+    private func sideWidth(_ track: Track) -> CGFloat { max(width(track.title, atMost: 150), width(track.artist, atMost: 150)) }
     private var peekWidth: CGFloat {
         guard let track = model.nowPlaying.track else { return 0 }
         if notch.isReal { return sideWidth(track) * 2 + 16 }
         // Without a notch the names share the middle, some of which is there already.
-        let text = Self.width(track.title, atMost: 230) + Self.width(track.artist, atMost: 170) + 8 + 16
+        let text = width(track.title, atMost: 230) + width(track.artist, atMost: 170) + 8 + 16
         return max(text - notch.width, 24)
     }
 
@@ -115,7 +115,7 @@ struct IslandView: View {
                 }
             }
         }
-        .font(.system(size: 12)).lineLimit(1)
+        .font(.system(size: peekSize)).lineLimit(1)
         .padding(.horizontal, flare + wing + 2)
         .frame(height: notch.height)
         .accessibilityElement(children: .combine)
@@ -194,10 +194,10 @@ struct IslandView: View {
     private var travellers: some View {
         let playing = model.nowPlaying, side = isOpen ? 54 : notch.height - (notch.isReal ? 10 : 8)
         let coverX = isOpen ? flare + edge : flare + (wing - side) / 2, coverY = isOpen ? openTop : (notch.height - side) / 2
-        let wave = isOpen ? CGSize(width: 20, height: 17) : CGSize(width: 17, height: 14)
+        let wave = isOpen ? CGSize(width: 20, height: 17) : notch.isReal ? CGSize(width: 17, height: 14) : CGSize(width: 21, height: 17)
         let waveX = isOpen ? flare + edge + 2 : flare + (wing - wave.width) / 2, waveY = isOpen ? openTop + (54 - wave.height) / 2 : (notch.height - wave.height) / 2
         return ZStack {
-            Cover(image: playing.artwork, side: side, radius: isOpen ? notch.isReal ? 13 : 16 : 6)
+            Cover(image: playing.artwork, side: side, radius: isOpen ? notch.isReal ? 13 : 16 : notch.isReal ? 6 : 7.5)
                 .padding(.leading, coverX).padding(.top, coverY)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Waveform(isPlaying: playing.isPlaying, color: playing.glowColor ?? .white)
