@@ -188,8 +188,9 @@ final class NowPlaying {
     }
 
     private func readPlayers() async {
-        defer { arrange() }
-        fromMusic = nil
+        // Set in one go: macOS may have news of its own while Music is still answering.
+        var answer: PlayerSession?
+        defer { fromMusic = answer; arrange() }
         guard preferences.values.mediaEnabled, Player.music.isRunning else { return }
         if access != .granted {
             let ask = !hasAsked
@@ -200,7 +201,7 @@ final class NowPlaying {
         do {
             let s = try await bridge.snapshot()
             guard let track = s.track else { return }
-            fromMusic = PlayerSession(track: track, clock: PlaybackClock(position: s.position, timestamp: s.takenAt, isPlaying: s.isPlaying),
+            answer = PlayerSession(track: track, clock: PlaybackClock(position: s.position, timestamp: s.takenAt, isPlaying: s.isPlaying),
                                       isShuffling: s.isShuffling, isFavorite: s.isFavorite, repeats: s.repeats)
         } catch PlayerBridge.Failure.notPermitted {
             access = .denied
