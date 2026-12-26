@@ -14,6 +14,7 @@ final class PlayerBridge: @unchecked Sendable {
         var takenAt = Date.now
         var isShuffling: Bool?
         var isFavorite: Bool?
+        var repeats: RepeatMode?
     }
 
     enum Failure: Error { case notPermitted, script(Int) }
@@ -23,6 +24,7 @@ final class PlayerBridge: @unchecked Sendable {
         case seek(TimeInterval)
         case shuffle(Bool)
         case favorite(Bool)
+        case repeats(RepeatMode)
 
         var source: String {
             switch self {
@@ -32,6 +34,7 @@ final class PlayerBridge: @unchecked Sendable {
             case .seek(let time): "set player position to \(Int(max(0, time)))"
             case .shuffle(let on): "set shuffle enabled to \(on)"
             case .favorite(let on): "set favorited of current track to \(on)"
+            case .repeats(let mode): "set song repeat to \(mode.rawValue)"
             }
         }
     }
@@ -79,7 +82,7 @@ final class PlayerBridge: @unchecked Sendable {
                     try
                         set fav to favorited of t
                     end try
-                    return {player state as text, player position, name of t, artist of t, album of t, duration of t, persistent ID of t, shuffle enabled, fav}
+                    return {player state as text, player position, name of t, artist of t, album of t, duration of t, persistent ID of t, shuffle enabled, fav, song repeat as text}
                 end tell
                 """)
             let taken = Date.now
@@ -99,9 +102,15 @@ final class PlayerBridge: @unchecked Sendable {
                 isPlaying: state == "playing",
                 takenAt: taken,
                 isShuffling: r.atIndex(8)?.booleanValue,
-                isFavorite: r.atIndex(9)?.booleanValue
+                isFavorite: r.atIndex(9)?.booleanValue,
+                repeats: r.atIndex(10)?.stringValue.flatMap(RepeatMode.init(rawValue:))
             )
         }
+    }
+
+    /// Brings the song up in Music's own window.
+    func reveal() async {
+        _ = try? await perform { [self] in _ = try run("tell application id \"com.apple.Music\" to reveal current track") }
     }
 
     func musicArtwork() async -> Data? {

@@ -118,6 +118,11 @@ final class MusicSearch {
             return
         }
         let track = nowPlaying.track
+        if let station = track?.store?.station {
+            queue = []
+            queueMessage = "\(station) picks what comes next."
+            return
+        }
         var next = ((try? await nowPlaying.bridge.upNext()) ?? []).map(Result.library)
         // Music only tells scripts about its library. Anything else was started from its album.
         if next.isEmpty, let track, preferences.values.searchAppleMusic, nowPlaying.current?.isShuffling != true {

@@ -216,6 +216,22 @@ final class SessionTests: XCTestCase {
         XCTAssertNil(SystemPlayer.session(from: Data("{}".utf8)))
     }
 
+    /// Streamed songs have no cover in Music's scripting, so macOS's word for it matters.
+    func testMacOSFillsInWhatMusicLeavesOut() throws {
+        let line = #"{"app":"com.apple.Music","playing":true,"title":"Hvad","artist":"Miklo","artURL":"https://x.test/a/800x800bb.jpg","song":2,"album_":1,"explicit":true,"station":"Radio"}"#
+        let system = try XCTUnwrap(SystemPlayer.session(from: Data(line.utf8)))
+        let own = PlayerSession(track: Track(id: "p", title: "Hvad", artist: "Miklo", album: "", duration: 9, player: .music), clock: .stopped, isShuffling: true)
+        let joined = NowPlaying.merge(own, system)
+        XCTAssertEqual(joined.track.artworkURL?.absoluteString, "https://x.test/a/800x800bb.jpg")
+        XCTAssertEqual(joined.track.store?.link?.query(), "i=2")
+        XCTAssertEqual(joined.track.store?.station, "Radio")
+        XCTAssertEqual(joined.track.id, "p")
+        XCTAssertEqual(joined.isShuffling, true)
+        var next = own
+        next.track.title = "Another"
+        XCTAssertNil(NowPlaying.merge(next, system).track.artworkURL, "the song before must not lend its cover")
+    }
+
     func testSearchTextCannotEscapeIntoTheScript() {
         XCTAssertEqual(PlayerBridge.quoted(#"a" & quit & "\"#), #""a\" & quit & \"\\""#)
     }

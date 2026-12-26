@@ -3,6 +3,8 @@ import Foundation
 /// Finds a song's music video, album page and full-size artwork with Apple's public
 /// iTunes Search API. No account or key is needed.
 struct CatalogClient {
+    private static var region: String { Locale.current.region?.identifier ?? "US" }
+
     struct Song: Sendable {
         var artworkURL: URL?
         var albumPageURL: URL?
@@ -31,10 +33,22 @@ struct CatalogClient {
     }
 
     func song(for track: Track) async throws -> Song? {
-        let items = try await search(track, media: "music", country: Locale.current.region?.identifier ?? "US")
-            .filter { TrackMatch.matches(title: $0.trackName ?? "", artist: $0.artistName ?? "", track) }
+        // Knowing which song it is beats looking for one like it.
+        if let id = track.store?.song ?? track.store?.album {
+            for country in [Self.region, "US"] {
+                let items = (try? await Web.json(Response.self, "https://itunes.apple.com/lookup", ["id": String(id), "country": country]).results) ?? []
+                if let art = items.first?.artworkUrl100 { return Song(artworkURL: art.resized(3000), albumPageURL: track.store?.albumPage ?? items.first?.collectionViewUrl) }
+            }
+        }
         func distance(_ item: Item) -> Double { abs((item.trackTimeMillis ?? 0) / 1000 - track.duration) }
-        guard let item = items.min(by: { distance($0) < distance($1) }) else { return nil }
+        var found: Item?
+        // Some songs are only sold in some countries.
+        for country in Self.region == "US" ? ["US"] : [Self.region, "US"] where found == nil {
+            found = try await search(track, media: "music", country: country)
+                .filter { TrackMatch.matches(title: $0.trackName ?? "", artist: $0.artistName ?? "", track) }
+                .min { distance($0) < distance($1) }
+        }
+        guard let item = found else { return nil }
         // The same address serves any size up to the original's; 3000 px covers a 6K display well.
         let art = item.artworkUrl100?.resized(3000)
         return Song(artworkURL: art, albumPageURL: item.collectionViewUrl)
@@ -66,11 +80,15 @@ struct CatalogClient {
         struct Reply: Decodable { var results: [Song] }
         let country = Locale.current.region?.identifier ?? "US"
         func isThis(_ song: Song) -> Bool { TrackMatch.matches(title: song.trackName ?? "", artist: song.artistName ?? "", track) }
-        let found = try await Web.json(Reply.self, "https://itunes.apple.com/search", [
-            "term": "\(track.artist) \(track.title) \(track.album)", "media": "music", "entity": "song", "limit": "20", "country": country,
-        ]).results
-        let album = TrackMatch.normalized(track.album)
-        guard let id = found.first(where: { isThis($0) && TrackMatch.normalized($0.collectionName ?? "") == album })?.collectionId else { return [] }
+        var album = track.store?.album
+        if album == nil {
+            let found = try await Web.json(Reply.self, "https://itunes.apple.com/search", [
+                "term": "\(track.artist) \(track.title) \(track.album)", "media": "music", "entity": "song", "limit": "20", "country": country,
+            ]).results
+            let name = TrackMatch.normalized(track.album)
+            album = found.first { isThis($0) && TrackMatch.normalized($0.collectionName ?? "") == name }?.collectionId
+        }
+        guard let id = album else { return [] }
         let songs = try await Web.json(Reply.self, "https://itunes.apple.com/lookup", ["id": String(id), "entity": "song", "limit": "200", "country": country]).results.filter { $0.trackName != nil }
         guard let index = songs.firstIndex(where: isThis) else { return [] }
         return songs[(index + 1)...].prefix(30).compactMap { song in
@@ -104,6 +122,6 @@ enum LocalVideos {
 extension URL {
     /// Apple's image servers make any size on request; the size is part of the address.
     func resized(_ side: Int) -> URL {
-        URL(string: absoluteString.replacing(/\d+x\d+bb/, with: "\(side)x\(side)bb")) ?? self
+        URL(string: absoluteString.replacing(/\d+x\d+(bb|cc|sr)/) { "\(side)x\(side)\($0.output.1)" }) ?? self
     }
 }

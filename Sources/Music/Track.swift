@@ -22,12 +22,38 @@ struct Track: Equatable, Sendable {
     var album: String
     var duration: TimeInterval
     var player: Player
-    /// Music hands out the image itself instead.
+    /// The cover, on Apple's servers or already on disk.
     var artworkURL: URL?
+    /// Exactly which song and album this is in Apple Music, so nothing about it has to be guessed.
+    var store: StoreInfo?
     /// The app it plays in, when that isn't Music.
     var otherApp: String?
 
     var appID: String { otherApp ?? player.bundleID }
+}
+
+/// What macOS knows about a song from Apple Music that Music's own scripting leaves out.
+struct StoreInfo: Equatable, Sendable {
+    var song: Int?
+    var album: Int?
+    var artist: Int?
+    var isExplicit = false
+    /// The station it was picked by, when nobody chose the song itself.
+    var station: String?
+
+    private static var country: String { (Locale.current.region?.identifier ?? "US").lowercased() }
+    var albumPage: URL? { album.flatMap { URL(string: "https://music.apple.com/\(Self.country)/album/\($0)") } }
+    var artistPage: URL? { artist.flatMap { URL(string: "https://music.apple.com/\(Self.country)/artist/\($0)") } }
+    /// A link anyone can open, straight to the song.
+    var link: URL? {
+        guard let album else { return nil }
+        return URL(string: "https://music.apple.com/\(Self.country)/album/\(album)" + (song.map { "?i=\($0)" } ?? ""))
+    }
+}
+
+enum RepeatMode: String, Sendable {
+    case off, all, one
+    var next: RepeatMode { switch self { case .off: .all; case .all: .one; case .one: .off } }
 }
 
 /// One app with something loaded, playing or paused.
@@ -37,6 +63,7 @@ struct PlayerSession: Equatable, Identifiable, Sendable {
     /// Nil where the player has no such thing.
     var isShuffling: Bool?
     var isFavorite: Bool?
+    var repeats: RepeatMode?
     var id: String { track.appID }
 }
 

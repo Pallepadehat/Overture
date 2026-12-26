@@ -93,6 +93,65 @@ struct ShuffleButton: View {
     }
 }
 
+struct RepeatButton: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let mode = model.nowPlaying.current?.repeats ?? .off
+        IconButton(symbol: mode == .one ? "repeat.1" : "repeat", size: 15, dim: mode == .off ? 0.5 : 1, label: mode == .off ? "Repeat all" : mode == .all ? "Repeat this song" : "Turn repeat off") { model.nowPlaying.cycleRepeat() }
+            .overlay(alignment: .bottom) { Circle().fill(.white).frame(width: 3.5, height: 3.5).opacity(mode == .off ? 0 : 1) }
+    }
+}
+
+/// The song and who made it. Click for its page in Apple Music, right-click for more.
+struct SongTitle: View {
+    let track: Track
+    var size: CGFloat = 15.5
+    @Environment(AppModel.self) private var model
+    @State private var isHovered = false
+
+    var body: some View {
+        let isMusic = track.appID == Player.music.bundleID
+        Button { model.nowPlaying.showInMusic() } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(track.title).font(.system(size: size, weight: .semibold)).underline(isHovered && isMusic, color: .white.opacity(0.5))
+                    if track.store?.isExplicit == true { Image(systemName: "e.square.fill").font(.system(size: size * 0.72)).foregroundStyle(.white.opacity(0.5)).accessibilityLabel("Explicit") }
+                }
+                Text(track.artist).font(.system(size: size * 0.84, weight: .medium)).foregroundStyle(.white.opacity(0.62))
+            }
+            .lineLimit(1)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain).disabled(!isMusic)
+        .onHover { isHovered = $0 }
+        .help(isMusic ? "Show in Apple Music" : track.title)
+        .contextMenu { SongMenu(track: track) }
+    }
+}
+
+struct SongMenu: View {
+    let track: Track
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        if track.appID == Player.music.bundleID {
+            Button("Show in Apple Music", systemImage: "music.note") { model.nowPlaying.showInMusic() }
+            if let artist = track.store?.artistPage { Button("Go to Artist", systemImage: "music.microphone") { open(artist) } }
+            if let link = track.store?.link {
+                Button("Copy Link", systemImage: "link") { copy(link.absoluteString) }
+                ShareLink(item: link)
+            }
+            Divider()
+        }
+        Button("Copy Title and Artist", systemImage: "doc.on.doc") { copy("\(track.title) – \(track.artist)") }
+    }
+    private func copy(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
+    private func open(_ page: URL) {
+        var parts = URLComponents(url: page, resolvingAgainstBaseURL: false)
+        parts?.scheme = "music"
+        if let url = parts?.url { NSWorkspace.shared.open(url) }
+    }
+}
+
 /// Where the sound comes out, and a menu to change it.
 struct OutputButton: View {
     @Environment(AppModel.self) private var model

@@ -19,11 +19,7 @@ struct CompactPlayer: View {
                     HStack(spacing: 14) {
                         Button { onCover?() } label: { Cover(image: playing.artwork, side: 62, radius: 14, appID: track.appID) }
                             .buttonStyle(PressStyle()).disabled(onCover == nil).accessibilityLabel("Large player")
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(track.title).font(.system(size: 15.5, weight: .semibold))
-                            Text(track.artist).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.62))
-                        }
-                        .lineLimit(1)
+                        SongTitle(track: track)
                         .id(track.id).transition(.blurReplace)
                         Spacer(minLength: 6)
                         Waveform(isPlaying: playing.isPlaying).frame(width: 20, height: 18).opacity(0.85)

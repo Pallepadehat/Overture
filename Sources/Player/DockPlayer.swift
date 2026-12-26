@@ -116,11 +116,7 @@ struct DockPlayerView: View {
                 HStack(spacing: 14) {
                     Button { isOpen = false } label: { Cover(image: playing.artwork, side: 60, radius: 13) }
                         .buttonStyle(PressStyle()).accessibilityLabel("Back to the small player")
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(playing.track?.title ?? "").font(.system(size: 15.5, weight: .semibold))
-                        Text(playing.track?.artist ?? "").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.62))
-                    }
-                    .lineLimit(1)
+                    if let track = playing.track { SongTitle(track: track) }
                     Spacer(minLength: 6)
                     Waveform(isPlaying: playing.isPlaying).frame(width: 20, height: 18).opacity(0.85)
                 }

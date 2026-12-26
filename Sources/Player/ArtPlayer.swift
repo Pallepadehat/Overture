@@ -47,11 +47,13 @@ struct ArtPlayer: View {
 
     private var titles: some View {
         HStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.nowPlaying.track?.title ?? "Nothing playing").font(.system(size: 14.5, weight: .semibold))
-                Text(model.nowPlaying.track?.artist ?? "Start a song to see it here").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.white.opacity(0.62))
+            if let track = model.nowPlaying.track { SongTitle(track: track, size: 14.5) } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Nothing playing").font(.system(size: 14.5, weight: .semibold))
+                    Text("Start a song to see it here").font(.system(size: 12.5, weight: .medium)).foregroundStyle(.white.opacity(0.62))
+                }
+                .lineLimit(1)
             }
-            .lineLimit(1)
             Spacer(minLength: 4)
             if model.nowPlaying.current?.isFavorite != nil { round { FavoriteButton() } }
             round { more }
@@ -65,6 +67,8 @@ struct ArtPlayer: View {
     private var more: some View {
         Menu {
             if model.nowPlaying.current?.isShuffling != nil { Button("Shuffle", systemImage: "shuffle") { model.nowPlaying.toggleShuffle() } }
+            if let mode = model.nowPlaying.current?.repeats { Button(mode == .off ? "Repeat All" : mode == .all ? "Repeat This Song" : "Turn Repeat Off", systemImage: mode == .one ? "repeat.1" : "repeat") { model.nowPlaying.cycleRepeat() } }
+            if let track = model.nowPlaying.track { Divider(); SongMenu(track: track); Divider() }
             ForEach(model.nowPlaying.sessions.dropFirst()) { session in
                 Button("Show “\(session.track.title)”") { model.nowPlaying.choose(session) }
             }

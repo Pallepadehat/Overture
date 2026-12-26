@@ -20,6 +20,8 @@ final class NowPlaying {
     private(set) var track: Track?
     private(set) var clock = PlaybackClock.stopped
     private(set) var artwork: NSImage?
+    /// The song `artwork` belongs to. The last cover stays up for a moment while the next one loads.
+    private(set) var artworkTrack: String?
     /// A light shade of the cover's strongest colour.
     private(set) var artworkTint: NSColor?
     private(set) var glowColor: NSColor?
@@ -71,7 +73,14 @@ final class NowPlaying {
     func start() {
         guard observers.isEmpty else { return }
         observe(DistributedNotificationCenter.default(), Player.musicChanged)
-        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didTerminateApplicationNotification)
+        // Only Music matters here, not every app that opens or quits.
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            let center = NSWorkspace.shared.notificationCenter
+            observers.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == Player.music.bundleID else { return }
+                MainActor.assumeIsolated { self?.updateSystemPlayer(); self?.refresh() }
+            }))
+        }
         system.onChange = { [weak self] in self?.arrange() }
         updateSystemPlayer()
         refresh()
@@ -96,7 +105,7 @@ final class NowPlaying {
 
     func updateSystemPlayer() {
         let v = preferences.values
-        v.mediaEnabled && v.otherApps ? system.start() : system.stop()
+        v.mediaEnabled && (v.otherApps || Player.music.isRunning) ? system.start() : system.stop()
     }
 
     func stop() { system.stop() }
@@ -125,6 +134,21 @@ final class NowPlaying {
         guard let current, let on = current.isShuffling else { return }
         edit(current) { $0.isShuffling = !on }
         send(.shuffle(!on), to: current)
+    }
+    func cycleRepeat() {
+        guard let current, let mode = current.repeats?.next else { return }
+        edit(current) { $0.repeats = mode }
+        send(.repeats(mode), to: current)
+    }
+    /// Opens the song in Music, on its album's page when macOS knows which that is.
+    func showInMusic() {
+        guard let track, track.appID == Player.music.bundleID else { return }
+        if let link = track.store?.link, var parts = URLComponents(url: link, resolvingAgainstBaseURL: false) {
+            parts.scheme = "music"
+            if let url = parts.url { NSWorkspace.shared.open(url); return }
+        }
+        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Player.music.bundleID) { NSWorkspace.shared.openApplication(at: app, configuration: .init()) }
+        Task { await bridge.reveal() }
     }
     func toggleFavorite() {
         guard let current, let on = current.isFavorite else { return }
@@ -177,7 +201,7 @@ final class NowPlaying {
             let s = try await bridge.snapshot()
             guard let track = s.track else { return }
             fromMusic = PlayerSession(track: track, clock: PlaybackClock(position: s.position, timestamp: s.takenAt, isPlaying: s.isPlaying),
-                                      isShuffling: s.isShuffling, isFavorite: s.isFavorite)
+                                      isShuffling: s.isShuffling, isFavorite: s.isFavorite, repeats: s.repeats)
         } catch PlayerBridge.Failure.notPermitted {
             access = .denied
         } catch {
@@ -189,9 +213,23 @@ final class NowPlaying {
         // A check that began before the demo must not end it.
         guard !isDemo else { return }
         var all = [fromMusic].compactMap(\.self)
-        // Music answers for itself, with more detail.
-        if let other = system.session, preferences.values.mediaEnabled, other.id != Player.music.bundleID { all.append(other) }
+        if let other = system.session, preferences.values.mediaEnabled {
+            if other.id == Player.music.bundleID {
+                // Music answers for itself, and macOS fills in what it leaves out. Without permission
+                // to ask Music, macOS's word is enough to show the song and use the media keys.
+                if let own = fromMusic { all = [Self.merge(own, other)] } else if access == .denied { all.append(other) }
+            } else if preferences.values.otherApps { all.append(other) }
+        }
         show(all)
+    }
+
+    /// The two hear about a new song at slightly different times, so only the same song is joined.
+    nonisolated static func merge(_ own: PlayerSession, _ system: PlayerSession) -> PlayerSession {
+        guard own.track.title == system.track.title, own.track.artist == system.track.artist else { return own }
+        var own = own
+        own.track.store = system.track.store
+        own.track.artworkURL = system.track.artworkURL
+        return own
     }
 
     /// The app the user picked leads, then whichever is playing, then the one already showing.
@@ -204,25 +242,29 @@ final class NowPlaying {
         if let chosen, !all.contains(where: { $0.id == chosen }) { self.chosen = nil }
         let next = Self.ordered(all, chosen: chosen, showing: track?.appID)
         let isNewSong = next.first?.track.id != track?.id || next.first?.id != track?.appID
+        // Which song it is exactly, or its cover, often arrives just after its name.
+        let knowsMore = !isNewSong && (next.first?.track.store != track?.store || next.first?.track.artworkURL != track?.artworkURL)
+        let hadNothing = artworkTrack != track?.id || track?.store == nil
         let fresh = next.first?.clock ?? .stopped
         if isNewSong || clock.differsNoticeably(from: fresh) { clock = fresh }
         if next.first?.track != track { track = next.first?.track }
         if next != sessions { sessions = next }
-        if isNewSong { loadDetails() }
+        if isNewSong { loadDetails() } else if knowsMore, hadNothing { loadDetails(again: true) }
         loadCovers()
     }
 
     private func loadCovers() {
-        for session in sessions.dropFirst() where coverKeys[session.id] != session.track.id {
-            coverKeys[session.id] = session.track.id
+        for session in sessions.dropFirst() where coverKeys[session.id] != session.track.id + (session.track.artworkURL?.absoluteString ?? "") {
+            let key = session.track.id + (session.track.artworkURL?.absoluteString ?? "")
+            coverKeys[session.id] = key
             covers[session.id] = nil
             Task {
                 var file: URL?
-                if let remote = session.track.artworkURL { file = remote.isFileURL ? remote : try? await DiskCache.fetch(remote, ext: "jpg") }
+                if let remote = session.track.artworkURL { file = remote.isFileURL ? remote : try? await DiskCache.fetch(remote.resized(300), ext: "jpg") }
                 if file == nil, preferences.values.onlineArtwork, let song = try? await CatalogClient().song(for: session.track), let remote = song.artworkURL {
                     file = try? await DiskCache.fetch(remote.resized(300), ext: "jpg")
                 }
-                guard let file, coverKeys[session.id] == session.track.id, let image = await SharedImages.shared.image(file, covering: CGSize(width: 160, height: 160)) else { return }
+                guard let file, coverKeys[session.id] == key, let image = await SharedImages.shared.image(file, covering: CGSize(width: 160, height: 160)) else { return }
                 covers[session.id] = NSImage(cgImage: image, size: .zero)
             }
         }
@@ -231,18 +273,19 @@ final class NowPlaying {
     /// Re-reads lyrics and artwork, for when a setting that affects them changed.
     func reloadDetails() { loadDetails() }
 
-    private func loadDetails() {
+    /// `again` keeps the lyrics and their timing: it's the same song, only better known.
+    private func loadDetails(again: Bool = false) {
         details?.cancel()
         motionTask?.cancel()
         catalogLookup?.cancel()
-        motion = nil
-        lyricsOffset = 0
+        let keepsLyrics = again && currentLyrics != nil
+        if !again { motion = nil; lyricsOffset = 0 }
         guard let track else {
-            artwork = nil; artworkTint = nil; glowColor = nil; artworkFile = nil; lyrics = .none
+            clearArtwork(); lyrics = .none
             return
         }
         let values = preferences.values
-        lyrics = values.lyrics ? .loading : .none
+        if !keepsLyrics { lyrics = values.lyrics ? .loading : .none }
 
         let lookup = Task<CatalogClient.Song?, Never> {
             // Skipping through an album should not fire a request for every song passed.
@@ -254,8 +297,10 @@ final class NowPlaying {
         if catalogLookup == nil { lookup.cancel() }
 
         details = Task {
-            async let words: Void = loadLyrics(track)
+            async let words: Void = keepsLyrics ? () : loadLyrics(track)
+            async let patience: Void = dropOldCover(track)
             await loadArtwork(track)
+            await patience
             await words
         }
         if wantsMotion { loadMotion() }
@@ -270,24 +315,44 @@ final class NowPlaying {
         if !Task.isCancelled { lyrics = state }
     }
 
-    private func loadArtwork(_ track: Track) async {
-        var first: URL?
-        if let remote = track.artworkURL {
-            first = remote.isFileURL ? remote : try? await DiskCache.fetch(remote, ext: "jpg")
-        } else if track.player == .music, !isDemo, let data = await bridge.musicArtwork(), data.count > 100 {
-            let file = DiskCache.file(for: URL(string: "music://\(track.id)")!, ext: "img")
-            if (try? data.write(to: file)) != nil { first = file }
-        }
-        guard !Task.isCancelled else { return }
-        await show(first)
-
-        guard preferences.values.onlineArtwork, let remote = await catalogLookup?.value?.artworkURL,
-              let sharp = try? await DiskCache.fetch(remote, ext: "jpg"), !Task.isCancelled else { return }
-        await show(sharp)
+    /// The previous cover may stand in for a moment, but not for long.
+    private func dropOldCover(_ track: Track) async {
+        try? await Task.sleep(for: .milliseconds(1200))
+        if !Task.isCancelled, artworkTrack != track.id { clearArtwork() }
     }
 
-    private func show(_ file: URL?) async {
-        guard let file else { artwork = nil; artworkTint = nil; glowColor = nil; artworkFile = nil; return }
+    private func clearArtwork() { artwork = nil; artworkTint = nil; glowColor = nil; artworkFile = nil; artworkTrack = nil }
+
+    /// Quick first, then sharp. Streamed songs have no cover of their own in Music, so there are
+    /// several places to look, and a bad moment on the network isn't the end of it.
+    private func loadArtwork(_ track: Track) async {
+        if artworkTrack != track.id {
+            if let known = track.artworkURL {
+                if known.isFileURL { await show(known, for: track) }
+                else if let quick = try? await DiskCache.fetch(known.resized(600), ext: "jpg") { await show(quick, for: track) }
+            }
+            if artworkTrack != track.id, track.player == .music, !isDemo, let data = await bridge.musicArtwork(), data.count > 100, !Task.isCancelled {
+                let file = DiskCache.file(for: URL(string: "music://\(track.id)")!, ext: "img")
+                if (try? data.write(to: file)) != nil { await show(file, for: track) }
+            }
+        }
+        guard preferences.values.onlineArtwork else { return }
+        for wait in [0, 2, 6, 20] {
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard !Task.isCancelled else { return }
+            var remote: URL? = track.artworkURL.flatMap { $0.isFileURL ? nil : $0.resized(3000) }
+            if remote == nil { remote = wait == 0 ? await catalogLookup?.value?.artworkURL : (try? await CatalogClient().song(for: track))??.artworkURL }
+            if let remote, let sharp = try? await DiskCache.fetch(remote, ext: "jpg") {
+                await show(sharp, for: track)
+                if artworkTrack == track.id { return }
+            }
+            // Already has one: a sharper copy isn't worth asking again for.
+            if artworkTrack == track.id { return }
+        }
+    }
+
+    private func show(_ file: URL, for track: Track) async {
+        guard !Task.isCancelled else { return }
         let (image, tint, glow) = await Task.detached {
             let image = ImageLoader.load(file, covering: CGSize(width: 900, height: 900))
             return (image, image.flatMap(ArtworkTint.color), image.flatMap(ArtworkTint.glow))
@@ -297,6 +362,7 @@ final class NowPlaying {
         artworkTint = tint
         glowColor = glow
         artworkFile = file
+        artworkTrack = track.id
     }
 
     private func loadMotion() {
@@ -309,7 +375,9 @@ final class NowPlaying {
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
             var remote = (try? await CatalogClient().musicVideo(for: track)) ?? nil
-            if remote == nil, let album = await page?.value?.albumPageURL {
+            var album = track.store?.albumPage
+            if remote == nil, album == nil { album = await page?.value?.albumPageURL }
+            if remote == nil, let album {
                 remote = (try? await AnimatedCoverClient().coverVideo(onAlbumPage: album)) ?? nil
             }
             guard let remote, !Task.isCancelled else { return }
