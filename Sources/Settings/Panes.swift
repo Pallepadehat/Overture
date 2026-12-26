@@ -1,16 +1,13 @@
 import ServiceManagement
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct GeneralPane: View {
     @Environment(AppModel.self) private var model
-    @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
-    @State private var loginFailed = false
 
     var body: some View {
         @Bindable var p = model.preferences
         Card {
-            ToggleRow(title: "Open at login", detail: loginFailed ? "macOS didn’t allow this. Move Overture to Applications and try again." : nil, isOn: Binding(get: { opensAtLogin }, set: setLogin))
+            LoginRow()
             Line()
             ToggleRow(title: "Show on the desktop", detail: "Turn off to use Overture for the lock screen only.", isOn: $p.values.desktopEnabled)
         }
@@ -30,6 +27,18 @@ struct GeneralPane: View {
         Card {
             ToggleRow(title: "Match the macOS wallpaper", detail: "Also sets a full-resolution still as your system wallpaper. Overture’s lock screen already does this while it’s on. Your old picture returns when you turn this off or quit. macOS can’t restore an Aerial, so you’d pick that again yourself.", isOn: $p.values.matchSystemWallpaper)
         }
+        Card {
+            Row(title: "Setup", detail: "Choose again what Overture shows and where.") { Button("Run Setup…") { model.openSetup() }.buttonStyle(QuietButton()) }
+        }
+    }
+}
+
+struct LoginRow: View {
+    @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginFailed = false
+
+    var body: some View {
+        ToggleRow(title: "Open at login", detail: loginFailed ? "macOS didn’t allow this. Move Overture to Applications and try again." : nil, isOn: Binding(get: { opensAtLogin }, set: setLogin))
     }
 
     private func setLogin(_ on: Bool) {
@@ -41,113 +50,16 @@ struct GeneralPane: View {
     }
 }
 
-struct WallpapersPane: View {
-    @Environment(AppModel.self) private var model
-    @State private var display: String?
-    @State private var isImporting = false
-    @State private var isTargeted = false
-    @State private var screens = NSScreen.screens
-
-    var body: some View {
-        @Bindable var p = model.preferences
-        let target = p.values.sameOnAllDisplays ? nil : (display ?? screens.first?.uuid)
-
-        if screens.count > 1 {
-            Card {
-                ToggleRow(title: "Same on every display", isOn: $p.values.sameOnAllDisplays)
-                if !p.values.sameOnAllDisplays {
-                    Line()
-                    HStack(spacing: 10) { ForEach(screens, id: \.uuid) { screenButton($0, selected: $0.uuid == target) } }.padding(14)
-                }
-            }
-        }
-        Card {
-            PickerRow(title: "Shuffle", options: ShuffleInterval.allCases, label: \.title, selection: $p.values.shuffle)
-        }
-        Card {
-            Row(title: "Add your own", detail: model.library.failure ?? "Photos up to 8K, and videos. Drop them here. Photos with a clear subject become spatial.") {
-                if model.library.importing > 0 { ProgressView().controlSize(.small) }
-                Button("Choose…") { isImporting = true }.buttonStyle(QuietButton())
-            }
-        }
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 14)], spacing: 16) {
-            ForEach(model.library.all) { wallpaper in
-                tile(wallpaper, selected: model.wallpaperID(for: target ?? screens.first?.uuid ?? "") == wallpaper.id) {
-                    model.setWallpaper(wallpaper.id, for: target)
-                }
-            }
-        }
-        .padding(.top, 4)
-        .overlay { if isTargeted { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.7), lineWidth: 2) } }
-        .dropDestination(for: URL.self) { urls, _ in model.importFiles(urls, for: target); return true } isTargeted: { isTargeted = $0 }
-        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.image, .movie], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { model.importFiles(urls, for: target) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in screens = NSScreen.screens }
-    }
-
-    private func screenButton(_ screen: NSScreen, selected: Bool) -> some View {
-        Button { display = screen.uuid } label: {
-            VStack(spacing: 6) {
-                WallpaperThumbnail(wallpaper: model.library.wallpaper(model.wallpaperID(for: screen.uuid)))
-                    .aspectRatio(screen.frame.width / screen.frame.height, contentMode: .fit)
-                    .frame(height: 62)
-                    .clipShape(.rect(cornerRadius: 6, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white.opacity(selected ? 0.95 : 0.15), lineWidth: selected ? 2 : 1) }
-                Text(screen.localizedName).font(.system(size: 11, weight: .medium)).lineLimit(1)
-                Text("\(Int(screen.pixelSize.width)) × \(Int(screen.pixelSize.height))").font(.system(size: 10).monospacedDigit()).foregroundStyle(.white.opacity(0.5))
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func tile(_ wallpaper: Wallpaper, selected: Bool, choose: @escaping () -> Void) -> some View {
-        Button(action: choose) {
-            VStack(alignment: .leading, spacing: 7) {
-                WallpaperThumbnail(wallpaper: wallpaper)
-                    .aspectRatio(16 / 10, contentMode: .fit)
-                    .clipShape(.rect(cornerRadius: 11, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.white.opacity(selected ? 0.95 : 0.1), lineWidth: selected ? 2.5 : 1) }
-                HStack(alignment: .firstTextBaseline) {
-                    Text(wallpaper.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    Spacer(minLength: 6)
-                    Text(wallpaper.detail).font(.system(size: 10)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
-                }
-                .padding(.horizontal, 2)
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .contextMenu {
-            Button("Save 6K Still…") { export(wallpaper) }
-            if case .file(let file) = wallpaper.source { Button("Remove from Overture", role: .destructive) { model.delete(file) } }
-        }
-    }
-
-    private func export(_ wallpaper: Wallpaper) {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.heic, .png]
-        panel.nameFieldStringValue = wallpaper.name + ".heic"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task.detached {
-            guard let image = await WallpaperLibrary.still(wallpaper, size: CGSize(width: 6016, height: 3384)) else { return }
-            ImageLoader.write(image, to: url, type: url.pathExtension.lowercased() == "png" ? .png : .heic, quality: 0.95)
-        }
-    }
-}
-
 struct PlayersPane: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var p = model.preferences
         let v = p.values
         Card {
-            ToggleRow(title: "Dynamic Island", detail: "Lives in the notch. Point at it to open the player.", isOn: $p.values.island)
+            ToggleRow(title: "Dynamic Island", detail: "Lives in the notch, or floats where there is none. Point at it to open the player.", isOn: $p.values.island)
             if v.island {
                 Line()
-                ToggleRow(title: "On every display", detail: "Also draws one on displays without a notch.", isOn: $p.values.islandOnAllDisplays)
+                ToggleRow(title: "On every display", detail: "A round one floats at the top of displays without a notch.", isOn: $p.values.islandOnAllDisplays)
                 Line()
                 ToggleRow(title: "Announce new songs", isOn: $p.values.islandPeek)
             }
@@ -158,9 +70,13 @@ struct PlayersPane: View {
             ToggleRow(title: "Song in the menu bar", isOn: $p.values.menuBarPlayer)
         }
         Card {
-            ToggleRow(title: "Floating player", detail: "Drag it anywhere. Click the cover to change its size.", isOn: $p.values.floatingPlayer)
+            ToggleRow(title: "Floating player", detail: "Drag it anywhere. Click the cover to change its style.", isOn: $p.values.floatingPlayer)
             Line()
-            PickerRow(title: "Size", options: FloatingStyle.allCases, label: \.title, selection: $p.values.floatingStyle)
+            PickerRow(title: "Style", detail: "Drag the player’s lower right corner to resize it. Right-click it for more.", options: FloatingStyle.allCases, label: \.title, selection: $p.values.floatingStyle)
+            Line()
+            ToggleRow(title: "Lock its position", isOn: $p.values.floatingLocked)
+            Line()
+            ToggleRow(title: "Keep it above other windows", isOn: $p.values.floatingOnTop)
         }
         Card {
             Row(title: "Search from anywhere", detail: "Opens the floating player, ready to type.") {
@@ -200,24 +116,10 @@ struct MediaPane: View {
         @Bindable var p = model.preferences
         Card { ToggleRow(title: "Media player", isOn: $p.values.mediaEnabled) }
         if p.values.mediaEnabled {
-            Card {
-                Text("Source").font(.system(size: 13, weight: .semibold)).padding([.horizontal, .top], 14)
-                HStack(spacing: 0) {
-                    source(.auto, "Auto") { Image(systemName: "person.2.wave.2.fill").font(.system(size: 21)) }
-                    source(.spotify, "Spotify") { appIcon(.spotify) }
-                    source(.music, "Music") { appIcon(.music) }
-                }
-                .padding(.vertical, 10)
-                .glassEffect(.clear.tint(.black.opacity(0.25)), in: .rect(cornerRadius: 16, style: .continuous))
-                .padding(14)
-            }
-            Note("Auto shows whichever app is playing. Pick Spotify or Music to only ever show that app.")
-            if p.values.source == .auto {
-                Card { ToggleRow(title: "Other apps too", detail: "Videos and music in browsers and elsewhere. Controlling them needs Accessibility, which macOS asks for the first time.", isOn: $p.values.otherApps) }
-            }
-            ForEach(Player.scriptable.filter { model.nowPlaying.access[$0] == .denied }, id: \.self) { player in
+            Card { ToggleRow(title: "Other apps too", detail: "Videos and music in browsers and elsewhere, not only Apple Music. Controlling them needs Accessibility, which macOS asks for the first time.", isOn: $p.values.otherApps) }
+            if model.nowPlaying.access == .denied {
                 Card {
-                    Row(title: "\(player.name) is blocked", detail: "Allow Overture under Automation in Privacy & Security, then come back.") {
+                    Row(title: "Apple Music is blocked", detail: "Allow Overture under Automation in Privacy & Security, then come back.") {
                         Button("Open Settings") { openPrivacy("Automation") }.buttonStyle(QuietButton())
                     }
                 }
@@ -262,29 +164,6 @@ struct MediaPane: View {
         case .waiting: "Starts with your next song."
         case .running: "On for \(model.nowPlaying.track?.player.name ?? "your player")."
         case .failed(let reason): "Couldn’t start (\(reason)). Your music plays normally."
-        }
-    }
-
-    private func source(_ value: PlayerSource, _ name: String, @ViewBuilder icon: () -> some View) -> some View {
-        let selected = model.preferences.values.source == value
-        return Button { model.preferences.values.source = value } label: {
-            VStack(spacing: 8) {
-                Text(name).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(selected ? 1 : 0.6))
-                icon().frame(width: 34, height: 34).opacity(selected ? 1 : 0.7)
-                Circle().fill(.white.opacity(selected ? 1 : 0)).frame(width: 4, height: 4)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    @ViewBuilder private func appIcon(_ player: Player) -> some View {
-        if let url = player.appURL {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
-        } else {
-            Image(systemName: "arrow.down.app").font(.system(size: 21)).foregroundStyle(.white.opacity(0.6)).help("\(player.name) isn’t installed")
         }
     }
 

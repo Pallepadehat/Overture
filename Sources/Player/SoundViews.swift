@@ -3,12 +3,45 @@ import Metal
 import QuartzCore
 import SwiftUI
 
-/// Redraws at the display's pace while music plays, and not at all otherwise.
+/// One clock for everything that moves with the sound. It stops when nothing does.
+@MainActor
+private final class SoundTicker: NSObject {
+    static let shared = SoundTicker()
+    private var views: [ObjectIdentifier: SoundView] = [:]
+    private var link: CADisplayLink?
+    private var screen: NSScreen?
+
+    func add(_ view: SoundView) {
+        views[ObjectIdentifier(view)] = view
+        guard link == nil || screen.map({ !NSScreen.screens.contains($0) }) == true, let screen = view.window?.screen ?? NSScreen.main else { return }
+        link?.invalidate()
+        let link = screen.displayLink(target: self, selector: #selector(tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 40, preferred: 30)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        self.screen = screen
+    }
+
+    func remove(_ view: SoundView) {
+        views[ObjectIdentifier(view)] = nil
+        if views.isEmpty { link?.invalidate(); link = nil; screen = nil }
+    }
+
+    @objc private func tick() {
+        let sound = SoundLevels.shared.read(isPlaying: true), silence = SoundLevels.Bands(repeating: 0)
+        // Drawn together, so the window server is asked once however many there are.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for view in views.values where !view.follow(view.isPlaying ? sound : silence) { remove(view) }
+        CATransaction.commit()
+    }
+}
+
+/// Moves while music plays, and not at all otherwise.
 @MainActor
 class SoundView: NSView {
-    private var link: CADisplayLink?
     private var levels = SoundLevels.Bands(repeating: 0)
-    var isPlaying = false { didSet { if isPlaying != oldValue { run() } } }
+    var isPlaying = false { didSet { if isPlaying != oldValue, window != nil { SoundTicker.shared.add(self) } } }
     /// How quickly the picture follows a louder and a quieter sound.
     var attack: Float { 0.55 }
     var release: Float { 0.16 }
@@ -19,23 +52,15 @@ class SoundView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { link?.invalidate(); link = nil } else { run() }
+        if window == nil { SoundTicker.shared.remove(self) } else { SoundTicker.shared.add(self) }
     }
     override func layout() { super.layout(); render(levels) }
 
-    private func run() {
-        guard link == nil, let screen = window?.screen ?? NSScreen.main, window != nil else { return }
-        let link = screen.displayLink(target: self, selector: #selector(tick))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 40, preferred: 30)
-        link.add(to: .main, forMode: .common)
-        self.link = link
-    }
-
-    @objc private func tick() {
-        guard let window else { return }
+    /// False once it has come to rest.
+    fileprivate func follow(_ target: SoundLevels.Bands) -> Bool {
+        guard let window else { return false }
         // Windows above the lock screen are never reported as visible.
-        guard window.occlusionState.contains(.visible) || window.level.rawValue > 1_000_000 else { return }
-        let target = SoundLevels.shared.read(isPlaying: isPlaying)
+        guard window.occlusionState.contains(.visible) || window.level.rawValue > 1_000_000 else { return true }
         var moved: Float = 0
         for i in 0..<SoundLevels.count {
             let delta = target[i] - levels[i]
@@ -43,7 +68,7 @@ class SoundView: NSView {
             moved = max(moved, abs(delta))
         }
         render(levels)
-        if !isPlaying, moved < 0.004 { link?.invalidate(); link = nil }
+        return isPlaying || moved >= 0.004
     }
 
     func render(_ levels: SoundLevels.Bands) {}
@@ -52,7 +77,8 @@ class SoundView: NSView {
 private final class WaveformNSView: SoundView {
     private static let order = [3, 1, 0, 2, 4]
     private let bars = order.map { _ in CALayer() }
-    var color = NSColor.white { didSet { bars.forEach { $0.backgroundColor = color.cgColor } } }
+    private var drawn: (size: CGSize, heights: [CGFloat]) = (.zero, [])
+    var color = NSColor.white { didSet { if color != oldValue { bars.forEach { $0.backgroundColor = color.cgColor } } } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -66,15 +92,15 @@ private final class WaveformNSView: SoundView {
 
     override func render(_ levels: SoundLevels.Bands) {
         let step = bounds.width / CGFloat(bars.count), width = step * 0.52
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (i, bar) in bars.enumerated() {
-            let height = max(width, bounds.height * (0.16 + 0.84 * CGFloat(levels[Self.order[i]])))
+        // Half a point is one pixel. A change smaller than that can't be seen.
+        let heights = Self.order.map { max(width, (bounds.height * (0.16 + 0.84 * CGFloat(levels[$0])) * 2).rounded() / 2) }
+        guard drawn.size != bounds.size || drawn.heights != heights else { return }
+        drawn = (bounds.size, heights)
+        for (bar, (i, height)) in zip(bars, heights.enumerated()) {
             bar.bounds = CGRect(x: 0, y: 0, width: width, height: height)
             bar.position = CGPoint(x: step * (CGFloat(i) + 0.5), y: bounds.midY)
             bar.cornerRadius = width / 2
         }
-        CATransaction.commit()
     }
 }
 

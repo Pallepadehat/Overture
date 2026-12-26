@@ -16,6 +16,8 @@ final class AppModel {
     /// Set by the app delegate, which owns the window.
     @ObservationIgnored var showSettings: (SettingsSection?) -> Void = { _ in }
     func openSettings(_ section: SettingsSection? = nil) { showSettings(section) }
+    @ObservationIgnored var openLibrary: () -> Void = {}
+    @ObservationIgnored var openSetup: () -> Void = {}
 
     @ObservationIgnored private(set) lazy var desktop = DesktopController(model: self)
     @ObservationIgnored private(set) lazy var lock = LockController(model: self)
@@ -59,6 +61,7 @@ final class AppModel {
     }
 
     func stop() {
+        preferences.save()
         nowPlaying.stop()
         equalizer.stop()
         lock.stop()
@@ -88,6 +91,19 @@ final class AppModel {
         preferences.values = v
     }
 
+    /// Gives one display its own, and leaves the others as they look now.
+    func useWallpaper(_ id: String, onlyOn display: String) {
+        var v = preferences.values
+        if v.sameOnAllDisplays { v.wallpaperByDisplay = [:]; v.sameOnAllDisplays = false }
+        v.wallpaperByDisplay[display] = id
+        preferences.values = v
+    }
+
+    func isFavorite(_ wallpaper: Wallpaper) -> Bool { preferences.values.favorites.contains(wallpaper.id) }
+    func toggleFavorite(_ wallpaper: Wallpaper) {
+        if isFavorite(wallpaper) { preferences.values.favorites.removeAll { $0 == wallpaper.id } } else { preferences.values.favorites.insert(wallpaper.id, at: 0) }
+    }
+
     var wantsDesktopMotion: Bool { preferences.values.artOnDesktop }
 
     private var songBackdrop: Backdrop? {
@@ -115,13 +131,17 @@ final class AppModel {
     // MARK: Changes
 
     private func settingsChanged(_ old: SettingsValues, _ new: SettingsValues) {
+        // A heart changes nothing on any screen.
+        var same = old
+        (same.favorites, same.shuffleFavorites) = (new.favorites, new.shuffleFavorites)
+        if same == new { return }
         desktop.update()
         lock.updateWallpaper()
         lock.update()
         players.update()
-        if old.source != new.source || old.mediaEnabled != new.mediaEnabled || old.otherApps != new.otherApps { nowPlaying.updateSystemPlayer() }
+        if old.mediaEnabled != new.mediaEnabled || old.otherApps != new.otherApps { nowPlaying.updateSystemPlayer() }
         nowPlaying.wantsMotion = wantsDesktopMotion || (lock.isShowing && new.lockExpanded)
-        if old.source != new.source || old.mediaEnabled != new.mediaEnabled { nowPlaying.refresh() }
+        if old.mediaEnabled != new.mediaEnabled { nowPlaying.refresh() }
         if old.onlineArtwork != new.onlineArtwork || old.musicVideos != new.musicVideos || (new.lyrics && nowPlaying.lyrics == .none) {
             nowPlaying.reloadDetails()
         }
@@ -140,7 +160,9 @@ final class AppModel {
 
     func shuffle() {
         var v = preferences.values
-        func pick(not current: String) -> String { library.all.map(\.id).filter { $0 != current }.randomElement() ?? current }
+        let favorites = v.favorites.filter { library.find($0) != nil }
+        let pool = v.shuffleFavorites && favorites.count > 1 ? favorites : library.all.map(\.id)
+        func pick(not current: String) -> String { pool.filter { $0 != current }.randomElement() ?? current }
         v.wallpaper = pick(not: v.wallpaper)
         if !v.sameOnAllDisplays { for screen in NSScreen.screens { v.wallpaperByDisplay[screen.uuid] = pick(not: wallpaperID(for: screen.uuid)) } }
         preferences.values = v
@@ -161,8 +183,9 @@ final class AppModel {
 
     func delete(_ file: ImportedFile) {
         var v = preferences.values
-        if v.wallpaper == file.id { v.wallpaper = SceneSpec.all[0].id }
+        if v.wallpaper == file.id { v.wallpaper = SceneSpec.standard.id }
         v.wallpaperByDisplay = v.wallpaperByDisplay.filter { $0.value != file.id }
+        v.favorites.removeAll { $0 == file.id }
         preferences.values = v
         library.remove(file)
     }

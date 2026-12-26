@@ -314,6 +314,11 @@ final class SceneSurface: Surface {
     private var lastDraw = 0.0
     private var isMoving = false
     private var isCounted = false
+    private var hasBegun = false
+    /// In the library: keeps its own time from the moment the thumbnail shows, so it starts to
+    /// move from exactly that picture and never disturbs the desktop's clock.
+    var isPreview = false
+    private var previewTime = 0.0
     var smooth = false { didSet { if smooth != oldValue { restart() } } }
     override var isSpatial: Bool { true }
 
@@ -338,6 +343,7 @@ final class SceneSurface: Surface {
     override var isActive: Bool { didSet { if isActive != oldValue { restart() } } }
 
     override func begin() {
+        hasBegun = true
         draw()
         restart()
         onReady?()
@@ -350,12 +356,12 @@ final class SceneSurface: Surface {
         isCounted = running
         SceneClock.running += running ? 1 : -1
     }
-    override func layout() { super.layout(); if drawnSize != .zero, link == nil, bounds.size != drawnSize { draw() } }
+    override func layout() { super.layout(); if hasBegun, link == nil, bounds.size != drawnSize { draw() } }
 
     private func restart() {
         link?.invalidate()
         link = nil
-        count(isActive)
+        count(isActive && !isPreview)
         guard isActive, let screen else { draw(); return }
         // From the screen rather than the view: a view's link stops above the lock screen.
         let link = screen.displayLink(target: self, selector: #selector(tick))
@@ -377,8 +383,10 @@ final class SceneSurface: Surface {
         }
         if metal.drawableSize != size { metal.drawableSize = size }
         drawnSize = bounds.size
-        lastDraw = CACurrentMediaTime()
-        SceneRenderer.shared.draw(spec, in: metal, parallax: offset)
+        let now = CACurrentMediaTime()
+        if isActive { previewTime += min(now - lastDraw, 0.1) }
+        lastDraw = now
+        SceneRenderer.shared.draw(spec, in: metal, parallax: offset, time: isPreview ? SceneRenderer.stillTime + Float(previewTime) : nil)
     }
 
     override func setParallax(_ offset: SIMD2<Float>) {
@@ -399,7 +407,7 @@ final class SceneSurface: Surface {
 
 /// Shows one backdrop at a time and fades between them.
 @MainActor
-final class BackdropView: NSView {
+class BackdropView: NSView {
     private(set) var backdrop: Backdrop?
     private var surface: Surface?
     private var retiring: [Surface] = []
@@ -432,6 +440,8 @@ final class BackdropView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Part of a window rather than a whole display. Set before showing anything.
+    var isPreview = false
     var isActive = false { didSet { surface?.isActive = isActive } }
     var smooth = false { didSet { (surface as? SceneSurface)?.smooth = smooth } }
     var isSpatial = true { didSet { updateParallax() } }
@@ -477,6 +487,7 @@ final class BackdropView: NSView {
             arrangeDetached()
         }
         (view as? SceneSurface)?.smooth = smooth
+        (view as? SceneSurface)?.isPreview = isPreview
         view.onReady = { [weak self, weak view] in
             guard let self, let view, view === self.surface else { return }
             // In the wallpaper there is always a still to fade from.

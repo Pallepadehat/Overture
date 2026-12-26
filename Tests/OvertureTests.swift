@@ -62,7 +62,7 @@ final class LyricsTests: XCTestCase {
 
 final class MatchTests: XCTestCase {
     private func same(_ title: String, _ artist: String, _ playing: (String, String)) -> Bool {
-        TrackMatch.matches(title: title, artist: artist, Track(id: "", title: playing.0, artist: playing.1, album: "", duration: 0, player: .spotify))
+        TrackMatch.matches(title: title, artist: artist, Track(id: "", title: playing.0, artist: playing.1, album: "", duration: 0, player: .music))
     }
 
     func testAcceptsTheSameSong() {
@@ -126,6 +126,21 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(values.wallpaper, "silk.oil")
         XCTAssertEqual(values.clockSize, 1.2)
         XCTAssertEqual(values.lyrics, SettingsValues().lyrics)
+    }
+
+    /// One value this version doesn't know must not take the rest with it.
+    func testAnUnknownValueOnlyLosesItself() throws {
+        let values = try XCTUnwrap(Preferences.decode(Data(#"{"glass":"frosted","wallpaper":"silk.oil","clockSize":1.2}"#.utf8)))
+        XCTAssertEqual(values.glass, SettingsValues().glass)
+        XCTAssertEqual(values.wallpaper, "silk.oil")
+        XCTAssertEqual(values.clockSize, 1.2)
+    }
+
+    func testTheOldSourceBecomesOtherApps() throws {
+        func otherApps(_ source: String) throws -> Bool { try XCTUnwrap(Preferences.decode(Data(#"{"source":"\#(source)","otherApps":true}"#.utf8))).otherApps }
+        XCTAssertTrue(try otherApps("auto"))
+        XCTAssertTrue(try otherApps("spotify"))
+        XCTAssertFalse(try otherApps("music"))
     }
 }
 
@@ -201,6 +216,34 @@ final class SessionTests: XCTestCase {
         XCTAssertNil(SystemPlayer.session(from: Data("{}".utf8)))
     }
 
+    /// Streamed songs have no cover in Music's scripting, so macOS's word for it matters.
+    func testMacOSFillsInWhatMusicLeavesOut() throws {
+        let line = #"{"app":"com.apple.Music","playing":true,"title":"Hvad","artist":"Miklo","artURL":"https://x.test/a/800x800bb.jpg","song":2,"album_":1,"explicit":true,"station":"Radio"}"#
+        let system = try XCTUnwrap(SystemPlayer.session(from: Data(line.utf8)))
+        let own = PlayerSession(track: Track(id: "p", title: "Hvad", artist: "Miklo", album: "", duration: 9, player: .music), clock: .stopped, isShuffling: true)
+        let joined = NowPlaying.merge(own, system)
+        XCTAssertEqual(joined.track.artworkURL?.absoluteString, "https://x.test/a/800x800bb.jpg")
+        XCTAssertEqual(joined.track.store?.link?.query(), "i=2")
+        XCTAssertEqual(joined.track.store?.station, "Radio")
+        XCTAssertEqual(joined.track.id, "p")
+        XCTAssertEqual(joined.isShuffling, true)
+        var next = own
+        next.track.title = "Another"
+        XCTAssertNil(NowPlaying.merge(next, system).track.artworkURL, "the song before must not lend its cover")
+    }
+
+    /// A new Mac must not be changed, or asked for permission, before setup.
+    func testNothingIsOnBeforeSetup() {
+        var v = SettingsValues.beforeSetup
+        XCTAssertTrue(v.features.isEmpty)
+        XCTAssertFalse(v.mediaEnabled || v.desktopEnabled || v.lockEnabled || v.reactive || v.matchSystemWallpaper)
+        v.features = [.desktop]
+        XCTAssertFalse(v.mediaEnabled, "a wallpaper has no need to talk to Music")
+        v.features = [.island, .lock]
+        XCTAssertTrue(v.mediaEnabled && v.island && v.lockEnabled)
+        XCTAssertEqual(v.features, [.island, .lock])
+    }
+
     func testSearchTextCannotEscapeIntoTheScript() {
         XCTAssertEqual(PlayerBridge.quoted(#"a" & quit & "\"#), #""a\" & quit & \"\\""#)
     }
@@ -233,12 +276,14 @@ final class LevelTests: XCTestCase {
     }
 }
 
-final class CatalogPlayerTests: XCTestCase {
-    func testKnowsThePageRowDespiteDifferentWriting() {
-        XCTAssertTrue(CatalogPlayer.isSame("Levitating (feat. DaBaby)", "Levitating"))
-        XCTAssertTrue(CatalogPlayer.isSame("Save Your Tears (Remix)", "Save Your Tears (Remix)"))
-        XCTAssertFalse(CatalogPlayer.isSame("3.24", "Levitating"))
-        XCTAssertFalse(CatalogPlayer.isSame("", "Levitating"))
+final class FloatingPlaceTests: XCTestCase {
+    private let area = CGRect(x: 0, y: 0, width: 1000, height: 800)
+
+    func testStaysInsideTheDisplay() {
+        // Growing at the right edge moves it left rather than off the display.
+        XCTAssertEqual(FloatingPlace.clamped(CGPoint(x: 700, y: 780), width: 400, in: area), CGPoint(x: 592, y: 780))
+        XCTAssertEqual(FloatingPlace.clamped(CGPoint(x: 100, y: 500), width: 400, in: area), CGPoint(x: 100, y: 500))
+        XCTAssertEqual(FloatingPlace.clamped(CGPoint(x: -50, y: 900), width: 300, in: area), CGPoint(x: 8, y: 792))
     }
 }
 
@@ -292,5 +337,27 @@ final class DesktopFocusTests: XCTestCase {
         XCTAssertFalse(DesktopFocus.isCovered(display, by: [window(25, display)]), "menu bar items and players")
         XCTAssertFalse(DesktopFocus.isCovered(display, by: [window(0, CGRect(x: 1512, y: 0, width: 800, height: 600))]), "on the next display")
         XCTAssertTrue(DesktopFocus.isCovered(display, by: [window(0, CGRect(x: 100, y: 100, width: 800, height: 600))]))
+    }
+}
+
+final class SceneTests: XCTestCase {
+    func testEverySceneCanBeToldApartAndDrawn() throws {
+        XCTAssertEqual(Set(SceneSpec.all.map(\.id)).count, SceneSpec.all.count)
+        XCTAssertEqual(Set(SceneSpec.all.map(\.name)).count, SceneSpec.all.count)
+        XCTAssertEqual(SceneCollection.allCases.reduce(0) { $0 + $1.scenes.count }, SceneSpec.all.count)
+        for kind in SceneSpec.Kind.allCases {
+            let spec = try XCTUnwrap(SceneSpec.all.first { $0.kind == kind })
+            let image = try XCTUnwrap(SceneRenderer.shared.image(spec, width: 64, height: 40))
+            let pixels = try XCTUnwrap(image.dataProvider?.data as Data?)
+            XCTAssertGreaterThan(Set(pixels).count, 8, "\(kind) is blank")
+        }
+    }
+
+    /// What people chose in 0.1 is saved by id.
+    func testTheFirstTenKeepTheirIDs() {
+        let ids = Set(SceneSpec.all.map(\.id))
+        for id in ["fins.steel", "silk.oil", "dunes.dusk", "fluted.lagoon", "fins.ember", "silk.moss", "dunes.moon", "fluted.signal", "fins.graphite", "silk.garnet"] {
+            XCTAssertTrue(ids.contains(id), id)
+        }
     }
 }

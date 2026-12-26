@@ -93,7 +93,8 @@ struct DockPlayerView: View {
                                       bottomTrailingRadius: edge == .left ? r : 0, topTrailingRadius: edge == .right ? 0 : r, style: .continuous)
     }
 
-    private func open() { page = .queue; isOpen = true }
+    /// As it was left. A search isn't picked up again, because it would take the keyboard.
+    private func open() { page = model.preferences.values.dockQueue ? .queue : .none; isOpen = true }
 
     // MARK: Open
 
@@ -116,11 +117,7 @@ struct DockPlayerView: View {
                 HStack(spacing: 14) {
                     Button { isOpen = false } label: { Cover(image: playing.artwork, side: 60, radius: 13) }
                         .buttonStyle(PressStyle()).accessibilityLabel("Back to the small player")
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(playing.track?.title ?? "").font(.system(size: 15.5, weight: .semibold))
-                        Text(playing.track?.artist ?? "").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.62))
-                    }
-                    .lineLimit(1)
+                    if let track = playing.track { SongTitle(track: track) }
                     Spacer(minLength: 6)
                     Waveform(isPlaying: playing.isPlaying).frame(width: 20, height: 18).opacity(0.85)
                 }
@@ -140,7 +137,10 @@ struct DockPlayerView: View {
     }
 
     private func pageButton(_ value: Page, _ symbol: String, _ label: String) -> some View {
-        IconButton(symbol: symbol, size: 16, dim: page == value ? 1 : 0.7, label: label) { page = page == value ? .none : value }
+        IconButton(symbol: symbol, size: 16, dim: page == value ? 1 : 0.7, label: label) {
+            page = page == value ? .none : value
+            model.preferences.values.dockQueue = page == .queue
+        }
     }
 
     // MARK: Small
@@ -160,7 +160,7 @@ struct DockPlayerView: View {
                 }
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain).accessibilityLabel("Open the queue")
+            .buttonStyle(.plain).accessibilityLabel("Open the player")
             if isHovered {
                 HStack(spacing: 0) {
                     IconButton(symbol: playing.isPlaying ? "pause.fill" : "play.fill", size: 14, width: 28, label: playing.isPlaying ? "Pause" : "Play") { playing.playPause() }
@@ -179,7 +179,7 @@ struct DockPlayerView: View {
     private var sidePill: some View {
         let playing = model.nowPlaying
         return VStack(spacing: 9) {
-            Button(action: open) { Cover(image: playing.artwork, side: 32, radius: 8) }.buttonStyle(PressStyle()).accessibilityLabel("Open the queue")
+            Button(action: open) { Cover(image: playing.artwork, side: 32, radius: 8) }.buttonStyle(PressStyle()).accessibilityLabel("Open the player")
             if isHovered {
                 IconButton(symbol: playing.isPlaying ? "pause.fill" : "play.fill", size: 14, width: 30, label: playing.isPlaying ? "Pause" : "Play") { playing.playPause() }
                 IconButton(symbol: "forward.fill", size: 12, width: 30, label: "Next") { playing.next() }

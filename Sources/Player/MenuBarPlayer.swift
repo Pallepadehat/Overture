@@ -12,7 +12,10 @@ final class MenuBarController {
     init(model: AppModel) {
         self.model = model
         guard let button = item.button else { return }
-        let host = NSHostingView(rootView: MenuBarItem { [weak self] in self?.toggle() } onWidth: { [weak self] in self?.item.length = $0 }.environment(model))
+        let host = NSHostingView(rootView: MenuBarItem { [weak self] in self?.toggle() } onWidth: { [weak self] width in
+            // Not right away: this is heard in the middle of layout, and the item lays itself out again.
+            Task { @MainActor in self?.item.length = width }
+        }.environment(model))
         host.sizingOptions = []
         host.frame = button.bounds
         host.autoresizingMask = [.width, .height]
@@ -61,7 +64,6 @@ private struct MenuBarItem: View {
                 .contentShape(.rect).onTapGesture(perform: toggle)
                 Button { playing.playPause() } label: { Image(systemName: playing.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 12)).frame(width: 16, height: 20).contentShape(.rect) }
                     .buttonStyle(PressStyle()).accessibilityLabel(playing.isPlaying ? "Pause" : "Play")
-                Waveform(isPlaying: playing.isPlaying, color: .labelColor).frame(width: 15, height: 13).contentShape(.rect).onTapGesture(perform: toggle)
             } else {
                 Image(systemName: "circle.lefthalf.filled.inverse").font(.system(size: 14)).frame(width: 18, height: 20).contentShape(.rect).onTapGesture(perform: toggle)
             }

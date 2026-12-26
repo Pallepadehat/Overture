@@ -1,27 +1,18 @@
 import AppKit
 
 enum Player: String, CaseIterable, Sendable {
-    case spotify, music
+    /// Can be asked directly.
+    case music
     /// Whatever else is making sound, such as a video in a browser.
     case other
 
-    /// The ones that can be asked directly.
-    static let scriptable: [Player] = [.spotify, .music]
+    var bundleID: String { self == .music ? "com.apple.Music" : "" }
+    var name: String { self == .music ? "Apple Music" : "Other apps" }
 
-    var bundleID: String {
-        switch self { case .spotify: "com.spotify.client"; case .music: "com.apple.Music"; case .other: "" }
-    }
-    var name: String {
-        switch self { case .spotify: "Spotify"; case .music: "Apple Music"; case .other: "Other apps" }
-    }
-
-    /// Posted by the player whenever the track or its state changes.
-    var notification: Notification.Name {
-        Notification.Name(self == .spotify ? "com.spotify.client.PlaybackStateChanged" : "com.apple.Music.playerInfo")
-    }
+    /// Posted by Music whenever the track or its state changes.
+    static let musicChanged = Notification.Name("com.apple.Music.playerInfo")
 
     var isRunning: Bool { self == .other || !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty }
-    var appURL: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) }
 }
 
 struct Track: Equatable, Sendable {
@@ -31,12 +22,38 @@ struct Track: Equatable, Sendable {
     var album: String
     var duration: TimeInterval
     var player: Player
-    /// Spotify hands out a link; Music hands out the image itself.
+    /// The cover, on Apple's servers or already on disk.
     var artworkURL: URL?
-    /// The app it plays in, when that isn't Spotify or Music.
+    /// Exactly which song and album this is in Apple Music, so nothing about it has to be guessed.
+    var store: StoreInfo?
+    /// The app it plays in, when that isn't Music.
     var otherApp: String?
 
     var appID: String { otherApp ?? player.bundleID }
+}
+
+/// What macOS knows about a song from Apple Music that Music's own scripting leaves out.
+struct StoreInfo: Equatable, Sendable {
+    var song: Int?
+    var album: Int?
+    var artist: Int?
+    var isExplicit = false
+    /// The station it was picked by, when nobody chose the song itself.
+    var station: String?
+
+    private static var country: String { (Locale.current.region?.identifier ?? "US").lowercased() }
+    var albumPage: URL? { album.flatMap { URL(string: "https://music.apple.com/\(Self.country)/album/\($0)") } }
+    var artistPage: URL? { artist.flatMap { URL(string: "https://music.apple.com/\(Self.country)/artist/\($0)") } }
+    /// A link anyone can open, straight to the song.
+    var link: URL? {
+        guard let album else { return nil }
+        return URL(string: "https://music.apple.com/\(Self.country)/album/\(album)" + (song.map { "?i=\($0)" } ?? ""))
+    }
+}
+
+enum RepeatMode: String, Sendable {
+    case off, all, one
+    var next: RepeatMode { switch self { case .off: .all; case .all: .one; case .one: .off } }
 }
 
 /// One app with something loaded, playing or paused.
@@ -46,6 +63,7 @@ struct PlayerSession: Equatable, Identifiable, Sendable {
     /// Nil where the player has no such thing.
     var isShuffling: Bool?
     var isFavorite: Bool?
+    var repeats: RepeatMode?
     var id: String { track.appID }
 }
 

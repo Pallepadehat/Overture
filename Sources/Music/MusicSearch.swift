@@ -25,6 +25,8 @@ final class MusicSearch {
     private(set) var starting: String?
     /// Why the last one didn't start.
     private(set) var problem: String?
+    /// The one just added to the queue.
+    private(set) var added: String?
 
     private(set) var queue: [Result] = []
     private(set) var queueMessage: String?
@@ -33,6 +35,9 @@ final class MusicSearch {
     @ObservationIgnored private let nowPlaying: NowPlaying
     @ObservationIgnored private let preferences: Preferences
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var planned: [Result] = []
+    /// The song `planned` comes after.
+    @ObservationIgnored private var plannedFor: String?
     @ObservationIgnored private var requested: Set<String> = []
 
     init(nowPlaying: NowPlaying, preferences: Preferences) {
@@ -40,7 +45,7 @@ final class MusicSearch {
         self.preferences = preferences
     }
 
-    private var canUseLibrary: Bool { Player.music.isRunning && nowPlaying.access[.music] == .granted }
+    private var canUseLibrary: Bool { Player.music.isRunning && nowPlaying.access == .granted }
 
     private func search() {
         task?.cancel()
@@ -79,38 +84,92 @@ final class MusicSearch {
         switch result {
         case .library(let item): run { await self.nowPlaying.bridge.play(item, inQueue: false) }
         case .playlist(let list): run { await self.nowPlaying.bridge.play(list) }
-        case .catalog(let hit): usesSpotify ? openInSpotify(hit) : play(hit)
+        case .catalog(let hit): play(hit)
         }
     }
 
-    /// Spotify only takes songs by its own IDs, which need a developer account to look up.
-    private var usesSpotify: Bool {
-        let source = preferences.values.source
-        return Player.spotify.appURL != nil && (source == .spotify || (source == .auto && nowPlaying.track?.player == .spotify))
-    }
-    func playsHere(_ result: Result) -> Bool { if case .catalog = result { !usesSpotify } else { true } }
-
-    private func openInSpotify(_ hit: CatalogClient.Hit) {
-        let query = "\(hit.title) \(hit.artist)".addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        if let url = URL(string: "spotify:search:" + query) { NSWorkspace.shared.open(url) }
-    }
-
-    private func play(_ hit: CatalogClient.Hit) {
+    /// Starts a song from the store. What follows it on its album, or `rest`, plays after.
+    private func play(_ hit: CatalogClient.Hit, then rest: [CatalogClient.Hit]? = nil) {
         guard starting == nil else { return }
         starting = "c" + hit.id
         problem = nil
         Task {
-            switch await CatalogPlayer.play(title: hit.title, page: hit.page) {
-            case .playing: problem = nil
-            case .needsPermission: problem = "Allow Overture under Privacy & Security › Accessibility so it can press play in Music. Then try again."
-            case .notFound: problem = "Couldn’t start this one. Its page is open in Music."
+            defer { starting = nil }
+            let songs = [hit] + (rest ?? [])
+            guard await CatalogPlayer.play(songs.map(\.song)) == .done, await hasStarted(hit) else {
+                problem = "Music couldn’t play this one. Check that you’re signed in to Apple Music there."
+                return
             }
-            for _ in 0..<4 {
-                try? await Task.sleep(for: .milliseconds(500))
-                nowPlaying.refresh()
-            }
-            starting = nil
+            plan(songs.map(Result.catalog))
+            // Looked up afterwards, so the song itself never waits for it.
+            if rest == nil, let more = try? await CatalogClient().rest(after: hit), !more.isEmpty, isPlaying(hit),
+               await CatalogPlayer.playNext(more.map(\.song)) == .done { plan((songs + more).map(Result.catalog)) }
         }
+    }
+
+    private func isPlaying(_ hit: CatalogClient.Hit) -> Bool { nowPlaying.track.map { matches(.catalog(hit), $0) } ?? false }
+
+    private func hasStarted(_ hit: CatalogClient.Hit) async -> Bool {
+        for _ in 0..<40 {
+            nowPlaying.refresh()
+            try? await Task.sleep(for: .milliseconds(200))
+            if isPlaying(hit) { return true }
+        }
+        // Without permission to ask Music there is no telling, so take its word for it.
+        return nowPlaying.access != .granted
+    }
+
+    /// Puts a song after the one playing now.
+    func playNext(_ result: Result) {
+        guard nowPlaying.track?.player == .music else { open(result); return }
+        problem = nil
+        Task {
+            var hit: CatalogClient.Hit?
+            switch result {
+            case .catalog(let found): hit = found
+            case .library(let item):
+                // Only songs from the store can be added, so find this one there.
+                let wanted = Track(id: item.id, title: item.title, artist: item.artist, album: item.album, duration: item.duration, player: .music)
+                hit = (try? await CatalogClient().songs(matching: "\(item.title) \(item.artist)"))?.first { TrackMatch.matches(title: $0.title, artist: $0.artist, wanted) }
+            case .playlist: return
+            }
+            guard let hit, await CatalogPlayer.playNext([hit.song]) == .done else {
+                problem = "Couldn’t add “\(result.title)” to the queue."
+                return
+            }
+            var next = queue
+            next.removeAll { $0.id == "c" + hit.id }
+            next.insert(.catalog(hit), at: 0)
+            planned = next
+            plannedFor = nowPlaying.track?.id
+            queue = next
+            queueMessage = nil
+            added = result.id
+            try? await Task.sleep(for: .seconds(1.6))
+            if added == result.id { added = nil }
+        }
+    }
+
+    // MARK: What was asked for
+
+    private func plan(_ songs: [Result]) {
+        planned = songs
+        plannedFor = nil
+        Task { await loadQueue() }
+    }
+
+    private func matches(_ result: Result, _ track: Track) -> Bool {
+        if case .catalog(let hit) = result, let song = track.store?.song, hit.song == song { return true }
+        return TrackMatch.matches(title: result.title, artist: result.detail, track)
+    }
+
+    /// Music doesn't share its queue, but what was put there from here is known.
+    private func plannedQueue(after track: Track) -> [Result]? {
+        if plannedFor == track.id { return planned }
+        guard let index = planned.firstIndex(where: { matches($0, track) }) else { return nil }
+        planned = Array(planned[(index + 1)...])
+        plannedFor = track.id
+        return planned
     }
 
     private func run(_ work: @escaping () async -> Void) {
@@ -126,10 +185,20 @@ final class MusicSearch {
     func loadQueue() async {
         guard nowPlaying.track?.player == .music else {
             queue = []
-            queueMessage = nowPlaying.track == nil ? "Nothing is playing." : "\(nowPlaying.track?.player == .spotify ? "Spotify" : "This app") doesn’t share its queue."
+            queueMessage = nowPlaying.track == nil ? "Nothing is playing." : "This app doesn’t share its queue."
             return
         }
         let track = nowPlaying.track
+        if nowPlaying.current?.isShuffling != true, let track, let next = plannedQueue(after: track), !next.isEmpty {
+            queue = next
+            queueMessage = nil
+            return
+        }
+        if let station = track?.store?.station {
+            queue = []
+            queueMessage = "\(station) picks what comes next."
+            return
+        }
         var next = ((try? await nowPlaying.bridge.upNext()) ?? []).map(Result.library)
         // Music only tells scripts about its library. Anything else was started from its album.
         if next.isEmpty, let track, preferences.values.searchAppleMusic, nowPlaying.current?.isShuffling != true {
@@ -141,7 +210,12 @@ final class MusicSearch {
     }
 
     func playFromQueue(_ item: Result) {
-        guard case .library(let song) = item else { open(item); return }
+        if case .catalog(let hit) = item {
+            let after = queue.firstIndex(of: item).map { queue[($0 + 1)...] } ?? []
+            play(hit, then: after.compactMap { if case .catalog(let next) = $0 { next } else { nil } })
+            return
+        }
+        guard case .library(let song) = item else { return }
         run { await self.nowPlaying.bridge.play(song, inQueue: true); await self.loadQueue() }
     }
 

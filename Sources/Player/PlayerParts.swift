@@ -93,6 +93,54 @@ struct ShuffleButton: View {
     }
 }
 
+/// The song and who made it. Right-click for what else can be done with it.
+struct SongTitle: View {
+    let track: Track
+    var size: CGFloat = 15.5
+    /// False where a menu around it already offers the same.
+    var hasMenu = true
+
+    var body: some View {
+        if hasMenu { names.contextMenu { SongMenu(track: track) } } else { names }
+    }
+
+    private var names: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Text(track.title).font(.system(size: size, weight: .semibold))
+                if track.store?.isExplicit == true { Image(systemName: "e.square.fill").font(.system(size: size * 0.72)).foregroundStyle(.white.opacity(0.5)).accessibilityLabel("Explicit") }
+            }
+            Text(track.artist).font(.system(size: size * 0.84, weight: .medium)).foregroundStyle(.white.opacity(0.62))
+        }
+        .lineLimit(1)
+        .contentShape(.rect)
+        .help(track.title)
+    }
+}
+
+struct SongMenu: View {
+    let track: Track
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        if track.appID == Player.music.bundleID {
+            Button("Show in Apple Music", systemImage: "music.note") { model.nowPlaying.showInMusic() }
+            if let artist = track.store?.artistPage { Button("Go to Artist", systemImage: "music.microphone") { open(artist) } }
+            if let link = track.store?.link {
+                Button("Copy Link", systemImage: "link") { copy(link.absoluteString) }
+                ShareLink(item: link)
+            }
+            Divider()
+        }
+        Button("Copy Title and Artist", systemImage: "doc.on.doc") { copy("\(track.title) – \(track.artist)") }
+    }
+    private func copy(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
+    private func open(_ page: URL) {
+        var parts = URLComponents(url: page, resolvingAgainstBaseURL: false)
+        parts?.scheme = "music"
+        if let url = parts?.url { NSWorkspace.shared.open(url) }
+    }
+}
+
 /// Where the sound comes out, and a menu to change it.
 struct OutputButton: View {
     @Environment(AppModel.self) private var model

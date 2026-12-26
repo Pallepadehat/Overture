@@ -28,7 +28,7 @@ struct MenuPanel: View {
                         Text(wallpaper.detail).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
                     }
                     Spacer()
-                    IconButton(symbol: "photo.on.rectangle.angled", size: 15, label: "Wallpapers") { act { model.openSettings(.wallpapers) } }
+                    IconButton(symbol: "photo.on.rectangle.angled", size: 15, label: "Wallpaper library") { act { model.openLibrary() } }
                     IconButton(symbol: "shuffle", size: 15, label: "Another wallpaper") { model.shuffle() }
                 }
                 HStack(spacing: 8) {
@@ -74,7 +74,7 @@ struct WallpaperThumbnail: View {
 
     var body: some View {
         Color.black.opacity(0.3)
-            .overlay { if let image { Image(nsImage: image).resizable().scaledToFill() } }
+            .overlay { if let image = image ?? model.library.cachedThumbnail(wallpaper) { Image(nsImage: image).resizable().scaledToFill() } }
             .clipped()
             .task(id: wallpaper.id) { image = await model.library.thumbnail(wallpaper) }
     }

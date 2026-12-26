@@ -13,8 +13,6 @@ enum MotionPolicy: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum PlayerSource: String, Codable, CaseIterable { case auto, spotify, music }
-
 enum ShuffleInterval: Int, Codable, CaseIterable, Identifiable {
     case off = 0, quarterHour = 900, hour = 3600, day = 86400
     var id: Self { self }
@@ -39,6 +37,8 @@ enum FloatingStyle: String, Codable, CaseIterable, Identifiable {
     var id: Self { self }
     var title: String { self == .art ? "Large art" : "Compact" }
 }
+
+enum FloatingPage: String, Codable { case art, lyrics, queue }
 
 enum GlassLook: String, Codable, CaseIterable, Identifiable {
     case clear, tinted, dark
@@ -71,12 +71,15 @@ struct SettingsValues: Codable, Equatable {
     var spatial = true
     var spatialStrength = 0.6
     var shuffle = ShuffleInterval.off
+    /// Shuffles among the favorites, once there are at least two.
+    var shuffleFavorites = false
+    /// Newest first.
+    var favorites: [String] = []
     /// Off by default: macOS cannot hand back an Aerial once it has been replaced.
     var matchSystemWallpaper = false
 
     // Media
     var mediaEnabled = true
-    var source = PlayerSource.auto
     var onlineArtwork = true
     var musicVideos = true
     var artOnDesktop = false
@@ -96,6 +99,15 @@ struct SettingsValues: Codable, Equatable {
     var dockPlayer = true
     var floatingPlayer = false
     var floatingStyle = FloatingStyle.art
+    var floatingArtWidth = 286.0
+    var floatingCompactWidth = 340.0
+    /// Stays where it is, whatever is dragged.
+    var floatingLocked = false
+    var floatingOnTop = true
+    var floatingPage = FloatingPage.art
+    /// Whether the lists of what plays next were left open.
+    var floatingQueue = false
+    var dockQueue = true
     var glass = GlassLook.clear
     var hotKey = HotKeyChoice.controlOptionM
     var searchAppleMusic = true
@@ -129,9 +141,22 @@ final class Preferences {
     var values: SettingsValues {
         didSet {
             guard values != oldValue else { return }
-            if !isTemporary, let data = try? JSONEncoder().encode(values) { store.set(data, forKey: Self.key) }
             onChange?(oldValue, values)
+            guard !isTemporary, saving == nil else { return }
+            // Dragging a slider changes this many times a second.
+            saving = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                self?.save()
+            }
         }
+    }
+    @ObservationIgnored private var saving: Task<Void, Never>?
+
+    func save() {
+        guard !isTemporary, saving != nil else { return }
+        saving?.cancel()
+        saving = nil
+        if let data = try? JSONEncoder().encode(values) { store.set(data, forKey: Self.key) }
     }
 
     @ObservationIgnored var onChange: ((SettingsValues, SettingsValues) -> Void)?
@@ -142,13 +167,22 @@ final class Preferences {
         values = store.data(forKey: Self.key).flatMap(Self.decode) ?? SettingsValues()
     }
 
+    var hasSaved: Bool { store.data(forKey: Self.key) != nil }
+    /// Before setup, everything is off.
+    func startOver() { values = .beforeSetup }
+
     /// Overlays stored values on the defaults, so adding a setting never resets the others.
     nonisolated static func decode(_ data: Data) -> SettingsValues? {
-        guard let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard var stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let base = try? JSONEncoder().encode(SettingsValues()),
-              let defaults = try? JSONSerialization.jsonObject(with: base) as? [String: Any],
-              let merged = try? JSONSerialization.data(withJSONObject: defaults.merging(stored) { $1 })
+              let defaults = try? JSONSerialization.jsonObject(with: base) as? [String: Any]
         else { return nil }
-        return try? JSONDecoder().decode(SettingsValues.self, from: merged)
+        // 0.1 had a choice of source. "Only Music" is now simply not following other apps.
+        if let source = stored.removeValue(forKey: "source") as? String { stored["otherApps"] = source == "music" ? false : source == "spotify" ? true : stored["otherApps"] }
+        func values(_ changes: [String: Any]) -> SettingsValues? {
+            (try? JSONSerialization.data(withJSONObject: defaults.merging(changes) { $1 })).flatMap { try? JSONDecoder().decode(SettingsValues.self, from: $0) }
+        }
+        // A value from another version, such as a choice that no longer exists, only loses itself.
+        return values(stored) ?? values(stored.filter { values([$0.key: $0.value]) != nil })
     }
 }

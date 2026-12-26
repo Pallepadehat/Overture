@@ -9,7 +9,7 @@
 <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
 <key>LSMinimumSystemVersion</key><string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 <key>LSUIElement</key><true/>
-<key>NSAppleEventsUsageDescription</key><string>Overture reads the current song from Spotify and Apple Music, and controls playback from your lock screen.</string>
+<key>NSAppleEventsUsageDescription</key><string>Overture reads the current song from Apple Music, and controls playback from your lock screen.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Overture listens to your music player so the glow and waveform move with the sound, and so the equalizer can shape it. Nothing is recorded.</string>
 <!-- Updates (Sparkle): the appcast attached to the latest GitHub release, and the public half of the key it's signed with. -->
 <key>SUFeedURL</key><string>https://github.com/Pallepadehat/Overture/releases/latest/download/appcast.xml</string>

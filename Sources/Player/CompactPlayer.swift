@@ -9,6 +9,8 @@ struct CompactPlayer: View {
     @Binding var tab: PlayerTab
     /// Where the cover leads, if anywhere.
     var onCover: (() -> Void)?
+    var width = CompactPlayer.width
+    var titleHasMenu = true
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -19,11 +21,7 @@ struct CompactPlayer: View {
                     HStack(spacing: 14) {
                         Button { onCover?() } label: { Cover(image: playing.artwork, side: 62, radius: 14, appID: track.appID) }
                             .buttonStyle(PressStyle()).disabled(onCover == nil).accessibilityLabel("Large player")
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(track.title).font(.system(size: 15.5, weight: .semibold))
-                            Text(track.artist).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.62))
-                        }
-                        .lineLimit(1)
+                        SongTitle(track: track, hasMenu: titleHasMenu)
                         .id(track.id).transition(.blurReplace)
                         Spacer(minLength: 6)
                         Waveform(isPlaying: playing.isPlaying).frame(width: 20, height: 18).opacity(0.85)
@@ -59,7 +57,7 @@ struct CompactPlayer: View {
             if tab == .queue { QueueList() } else if isSearching { SearchResults() }
         }
         .foregroundStyle(.white)
-        .frame(width: Self.width)
+        .frame(width: width)
         .animation(.smooth(duration: 0.35), value: playing.track?.id)
         .animation(.smooth(duration: 0.35), value: playing.sessions.count)
         .animation(.smooth(duration: 0.35), value: tab)
@@ -157,13 +155,14 @@ struct SearchResults: View {
                     LazyVStack(spacing: 0) {
                         ForEach(search.results) { result in
                             SongRow(image: search.images[result.id], title: result.title, detail: result.detail,
-                                    symbol: search.playsHere(result) ? "play.fill" : "arrow.up.forward", isCurrent: isCurrent(result),
-                                    isStarting: search.starting == result.id, hint: search.playsHere(result) ? "Play" : "Open in Spotify") { search.open(result) }
+                                    symbol: "play.fill", isCurrent: isCurrent(result),
+                                    isStarting: search.starting == result.id, isAdded: search.added == result.id, hint: "Play", result: result) { search.open(result) }
                                 .onAppear { search.loadImage(for: result) }
                         }
                     }
                     .padding(.bottom, 10)
                 }
+                .scrollIndicators(.never)
                 .frame(height: min(CGFloat(search.results.count) * 62 + 10, height))
             }
         }
@@ -189,12 +188,13 @@ struct QueueList: View {
                     Text(message).font(.system(size: 12)).foregroundStyle(.white.opacity(0.6)).padding(.horizontal, 17).padding(.vertical, 8)
                 }
                 ForEach(search.queue) { item in
-                    SongRow(image: search.images[item.id], title: item.title, detail: item.detail, symbol: "play.fill", isCurrent: false, isStarting: search.starting == item.id, hint: "Play") { search.playFromQueue(item) }
+                    SongRow(image: search.images[item.id], title: item.title, detail: item.detail, symbol: "play.fill", isCurrent: false, isStarting: search.starting == item.id, hint: "Play", result: item, isQueued: true) { search.playFromQueue(item) }
                         .onAppear { search.loadImage(for: item) }
                 }
             }
             .padding(.bottom, 10)
         }
+        .scrollIndicators(.never)
         .frame(height: fits ? min(height, CGFloat(search.queue.count) * 62 + (search.queueMessage == nil ? 10 : 42)) : height)
         .task(id: model.nowPlaying.track?.id) { await model.loadQueue() }
     }
@@ -207,10 +207,19 @@ struct SongRow: View {
     let symbol: String
     let isCurrent: Bool
     var isStarting = false
+    var isAdded = false
     let hint: String
+    var result: MusicSearch.Result?
+    var isQueued = false
     let action: () -> Void
     @Environment(AppModel.self) private var model
     @State private var isHovered = false
+
+    private var canQueue: Bool {
+        guard !isQueued, !isCurrent, !isStarting, let result, model.nowPlaying.track?.player == .music else { return false }
+        if case .playlist = result { return false }
+        return true
+    }
 
     var body: some View {
         Button(action: isCurrent ? { model.nowPlaying.playPause() } : action) {
@@ -223,6 +232,8 @@ struct SongRow: View {
                 .lineLimit(1)
                 Spacer(minLength: 6)
                 if isCurrent { Waveform(isPlaying: model.nowPlaying.isPlaying, color: model.nowPlaying.glowColor ?? .white).frame(width: 20, height: 17) }
+                // Room for the button laid over it.
+                if canQueue, isHovered || isAdded { Color.clear.frame(width: 28, height: 28) }
                 if isStarting { ProgressView().controlSize(.small).frame(width: 32, height: 32) } else {
                     Image(systemName: isCurrent ? (model.nowPlaying.isPlaying ? "pause.fill" : "play.fill") : symbol)
                         .font(.system(size: 15, weight: .semibold)).frame(width: 32, height: 32)
@@ -234,6 +245,21 @@ struct SongRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            if canQueue, isHovered || isAdded, let result {
+                IconButton(symbol: isAdded ? "checkmark" : "text.line.first.and.arrowtriangle.forward", size: 14, width: 30, dim: isAdded ? 1 : 0.8, label: isAdded ? "Plays next" : "Play next") { model.search.playNext(result) }
+                    .padding(.trailing, 58)
+            }
+        }
+        .contextMenu {
+            Button("Play Now", systemImage: "play") { action() }
+            if canQueue, let result { Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { model.search.playNext(result) } }
+            if case .catalog(let hit) = result {
+                Divider()
+                Button("Copy Link", systemImage: "link") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(hit.page.absoluteString, forType: .string) }
+                ShareLink(item: hit.page)
+            }
+        }
         .onHover { isHovered = $0 }
         .accessibilityHint(hint).help(hint)
     }
