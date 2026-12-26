@@ -161,7 +161,7 @@ final class AppModel {
 
     func delete(_ file: ImportedFile) {
         var v = preferences.values
-        if v.wallpaper == file.id { v.wallpaper = SceneSpec.all[0].id }
+        if v.wallpaper == file.id { v.wallpaper = SceneSpec.standard.id }
         v.wallpaperByDisplay = v.wallpaperByDisplay.filter { $0.value != file.id }
         preferences.values = v
         library.remove(file)

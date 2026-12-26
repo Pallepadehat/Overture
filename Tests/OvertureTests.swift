@@ -309,3 +309,25 @@ final class DesktopFocusTests: XCTestCase {
         XCTAssertTrue(DesktopFocus.isCovered(display, by: [window(0, CGRect(x: 100, y: 100, width: 800, height: 600))]))
     }
 }
+
+final class SceneTests: XCTestCase {
+    func testEverySceneCanBeToldApartAndDrawn() throws {
+        XCTAssertEqual(Set(SceneSpec.all.map(\.id)).count, SceneSpec.all.count)
+        XCTAssertEqual(Set(SceneSpec.all.map(\.name)).count, SceneSpec.all.count)
+        XCTAssertEqual(SceneCollection.allCases.reduce(0) { $0 + $1.scenes.count }, SceneSpec.all.count)
+        for kind in SceneSpec.Kind.allCases {
+            let spec = try XCTUnwrap(SceneSpec.all.first { $0.kind == kind })
+            let image = try XCTUnwrap(SceneRenderer.shared.image(spec, width: 64, height: 40))
+            let pixels = try XCTUnwrap(image.dataProvider?.data as Data?)
+            XCTAssertGreaterThan(Set(pixels).count, 8, "\(kind) is blank")
+        }
+    }
+
+    /// What people chose in 0.1 is saved by id.
+    func testTheFirstTenKeepTheirIDs() {
+        let ids = Set(SceneSpec.all.map(\.id))
+        for id in ["fins.steel", "silk.oil", "dunes.dusk", "fluted.lagoon", "fins.ember", "silk.moss", "dunes.moon", "fluted.signal", "fins.graphite", "silk.garnet"] {
+            XCTAssertTrue(ids.contains(id), id)
+        }
+    }
+}

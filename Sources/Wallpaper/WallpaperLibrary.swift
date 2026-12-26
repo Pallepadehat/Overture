@@ -91,7 +91,7 @@ final class WallpaperLibrary {
     }
 
     /// Falls back to the first scene, so a deleted wallpaper never leaves a black screen.
-    func wallpaper(_ id: String) -> Wallpaper { all.first { $0.id == id } ?? Wallpaper(source: .scene(SceneSpec.all[0])) }
+    func wallpaper(_ id: String) -> Wallpaper { all.first { $0.id == id } ?? Wallpaper(source: .scene(SceneSpec.standard)) }
 
     private func save() {
         do { try JSONEncoder().encode(imported).write(to: Self.index, options: .atomic) } catch { log.error("Saving library: \(error)") }
